@@ -1,4 +1,5 @@
 export const STORAGE_KEY = 'voyage_log_custom_data_v1';
+export const SHEET_CACHE_KEY = 'voyage_log_sheet_cache_v1';
 
 // GAS WebアプリのURLをここに設定（空文字なら data.json + localStorage のみで動作）
 export const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHufSS9aSC2xMsTLgU7mEWBjZ5C-t47BLu_3m6DOl3GBY-uVyLQ18vE4WGyA/exec';
@@ -164,6 +165,26 @@ function normalizeSheetPayload(payload) {
   return { countries, cities };
 }
 
+function loadSheetCache() {
+  try {
+    const raw = localStorage.getItem(SHEET_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.cities) || !Array.isArray(parsed.countries)) {
+      return null;
+    }
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveSheetCache(data) {
+  try {
+    localStorage.setItem(SHEET_CACHE_KEY, JSON.stringify(data));
+  } catch (_) {}
+}
+
 export function mergeSavedData(baseData) {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -240,10 +261,38 @@ export async function fetchSheetTravelData(apiUrl = GAS_API_URL) {
   if (payload && payload.ok === false) {
     throw new Error(payload.error || 'GAS returned ok:false');
   }
-  return normalizeSheetPayload(payload);
+  const normalized = normalizeSheetPayload(payload);
+  if (normalized.cities.length > 0 || normalized.countries.length > 0) {
+    saveSheetCache(normalized);
+  }
+  return normalized;
 }
 
-export async function loadTravelData(dataJsonUrl = 'data.json') {
+export async function refreshTravelDataInBackground(dataJsonUrl = 'data.json', onUpdate) {
+  if (!GAS_API_URL || typeof onUpdate !== 'function') return null;
+
+  let baseData = { countries: [], cities: [] };
+  try {
+    const res = await fetch(dataJsonUrl);
+    if (res.ok) baseData = await res.json();
+  } catch (_) {}
+
+  try {
+    const sheetData = await fetchSheetTravelData(GAS_API_URL);
+    if (sheetData && (sheetData.cities.length > 0 || sheetData.countries.length > 0)) {
+      const merged = mergeSavedData(sheetData);
+      onUpdate(merged);
+      return merged;
+    }
+  } catch (err) {
+    console.warn('GAS バックグラウンド更新失敗:', err);
+  }
+
+  return mergeSavedData(baseData);
+}
+
+export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
+  const { onBackgroundUpdate } = options;
   let baseData = { countries: [], cities: [] };
 
   try {
@@ -251,6 +300,15 @@ export async function loadTravelData(dataJsonUrl = 'data.json') {
     if (res.ok) baseData = await res.json();
   } catch (err) {
     console.warn('data.json 読み込み失敗:', err);
+  }
+
+  const cachedSheet = loadSheetCache();
+  if (GAS_API_URL && cachedSheet && (cachedSheet.cities.length > 0 || cachedSheet.countries.length > 0)) {
+    const initial = mergeSavedData(cachedSheet);
+    if (typeof onBackgroundUpdate === 'function') {
+      void refreshTravelDataInBackground(dataJsonUrl, onBackgroundUpdate);
+    }
+    return initial;
   }
 
   if (GAS_API_URL) {
