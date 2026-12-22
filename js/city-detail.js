@@ -41,21 +41,75 @@ function getSortedVisits(city) {
   return visits;
 }
 
+function hideSummaryMetaLines() {
+  ['city-visit-dates', 'city-companions', 'city-highlights'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = '';
+    el.style.display = 'none';
+  });
+}
+
+function splitCompanions(raw) {
+  if (!raw) return [];
+  return String(raw)
+    .split(/[\/／・,、|]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 72, minWidth = 96) {
+  const grid = document.createElement('div');
+  grid.style.display = 'grid';
+  grid.style.gridTemplateColumns = `repeat(auto-fill, minmax(${minWidth}px, 1fr))`;
+  grid.style.gap = '8px';
+
+  (photos || []).forEach((p) => {
+    const card = document.createElement('div');
+    card.className = 'photo-card';
+    card.style.margin = '0';
+    card.style.cursor = 'pointer';
+    card.style.overflow = 'hidden';
+    card.style.borderRadius = '8px';
+
+    const img = document.createElement('img');
+    img.src = p.url;
+    img.alt = p.caption || fallbackAlt || '';
+    img.loading = 'lazy';
+    img.style.width = '100%';
+    img.style.height = `${thumbHeight}px`;
+    img.style.objectFit = 'cover';
+    img.style.display = 'block';
+    card.appendChild(img);
+
+    if (p.caption) {
+      const cap = document.createElement('div');
+      cap.className = 'photo-caption';
+      cap.textContent = p.caption;
+      cap.style.fontSize = '11px';
+      cap.style.padding = '3px 6px';
+      cap.style.whiteSpace = 'nowrap';
+      cap.style.overflow = 'hidden';
+      cap.style.textOverflow = 'ellipsis';
+      card.appendChild(cap);
+    }
+
+    card.onclick = () => lightbox.open(p.url, p.caption || '');
+    grid.appendChild(card);
+  });
+
+  return grid;
+}
+
 function renderPhotos(photos) {
   const grid = document.getElementById('city-photos');
   if (!grid) return;
   grid.innerHTML = '';
 
-  (photos || []).forEach((p) => {
-    const card = document.createElement('div');
-    card.className = 'photo-card';
-    card.innerHTML = `
-      <img src="${p.url}" alt="${p.caption || ''}" loading="lazy" />
-      <div class="photo-caption">${p.caption || ''}</div>
-    `;
-    card.onclick = () => lightbox.open(p.url, p.caption || '');
-    grid.appendChild(card);
-  });
+  if (!(photos || []).length) return;
+  const compact = createCompactPhotoGrid(photos, '', 92, 120);
+  grid.replaceWith(compact);
+  compact.id = 'city-photos';
 }
 
 function renderSpots(spots) {
@@ -74,16 +128,8 @@ function renderSpots(spots) {
 
     const photos = Array.isArray(s.photos) ? s.photos : [];
     if (photos.length) {
-      const imgsWrap = document.createElement('div');
+      const imgsWrap = createCompactPhotoGrid(photos, s.name, 72, 96);
       imgsWrap.className = 'panel-spot-photos';
-      photos.forEach((p) => {
-        const img = document.createElement('img');
-        img.src = p.url;
-        img.alt = p.caption || s.name;
-        img.loading = 'lazy';
-        img.onclick = () => lightbox.open(p.url, p.caption || s.name);
-        imgsWrap.appendChild(img);
-      });
       block.appendChild(imgsWrap);
     }
     container.appendChild(block);
@@ -125,63 +171,121 @@ function renderVisitTimeline(city, visits) {
   const list = document.createElement('div');
   list.style.display = 'flex';
   list.style.flexDirection = 'column';
-  list.style.gap = '12px';
+  list.style.gap = '8px';
 
   visits.forEach((v, idx) => {
-    const card = document.createElement('article');
-    card.style.padding = '14px 16px';
-    card.style.borderRadius = '12px';
-    card.style.border = '1px solid rgba(148, 163, 184, 0.22)';
-    card.style.background = 'rgba(15, 23, 42, 0.45)';
+    const details = document.createElement('details');
+    details.style.borderRadius = '12px';
+    details.style.border = '1px solid rgba(148, 163, 184, 0.22)';
+    details.style.background = 'rgba(15, 23, 42, 0.45)';
+    details.style.overflow = 'hidden';
 
     const start = formatDateLabel(v.visit_start);
     const end = formatDateLabel(v.visit_end);
     const dateRange = end && end !== start ? `${start} 〜 ${end}` : start || '日付未設定';
 
-    const header = document.createElement('div');
-    header.style.display = 'flex';
-    header.style.alignItems = 'center';
-    header.style.gap = '8px';
-    header.style.marginBottom = '6px';
-    header.innerHTML = `
-      <span style="font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(79,119,93,0.28);border:1px solid rgba(79,119,93,0.6);">#${idx + 1}</span>
-      <strong style="font-size:14px;">${dateRange}</strong>
-    `;
-    card.appendChild(header);
-
-    const metaLines = [
-      v.companions ? `同行: ${v.companions}` : '',
-      v.highlights ? `ハイライト: ${v.highlights}` : '',
-      v.summary || ''
-    ].filter(Boolean);
-
-    metaLines.forEach((text) => {
-      const p = document.createElement('p');
-      p.className = 'meta-item';
-      p.style.margin = '4px 0';
-      p.textContent = text;
-      card.appendChild(p);
-    });
-
+    const companions = splitCompanions(v.companions);
     const vPhotos = Array.isArray(v.photos) ? v.photos : [];
-    if (vPhotos.length) {
-      const grid = document.createElement('div');
-      grid.className = 'photo-grid';
-      grid.style.marginTop = '10px';
-      vPhotos.forEach((p) => {
-        const pCard = document.createElement('div');
-        pCard.className = 'photo-card';
-        pCard.innerHTML = `
-          <img src="${p.url}" alt="${p.caption || city.city_name}" loading="lazy" />
-          <div class="photo-caption">${p.caption || ''}</div>
-        `;
-        pCard.onclick = () => lightbox.open(p.url, p.caption || '');
-        grid.appendChild(pCard);
+
+    const summary = document.createElement('summary');
+    summary.style.listStyle = 'none';
+    summary.style.cursor = 'pointer';
+    summary.style.padding = '11px 14px';
+    summary.style.display = 'flex';
+    summary.style.alignItems = 'center';
+    summary.style.gap = '10px';
+    summary.style.flexWrap = 'wrap';
+
+    const badge = document.createElement('span');
+    badge.textContent = `#${idx + 1}`;
+    badge.style.fontSize = '12px';
+    badge.style.padding = '2px 8px';
+    badge.style.borderRadius = '999px';
+    badge.style.background = 'rgba(79, 119, 93, 0.28)';
+    badge.style.border = '1px solid rgba(79, 119, 93, 0.6)';
+
+    const dateEl = document.createElement('strong');
+    dateEl.textContent = dateRange;
+    dateEl.style.fontSize = '14px';
+
+    summary.appendChild(badge);
+    summary.appendChild(dateEl);
+
+    if (companions.length) {
+      const chipWrap = document.createElement('span');
+      chipWrap.style.display = 'inline-flex';
+      chipWrap.style.gap = '5px';
+      chipWrap.style.flexWrap = 'wrap';
+      companions.forEach((name) => {
+        const chip = document.createElement('span');
+        chip.textContent = name;
+        chip.style.fontSize = '11px';
+        chip.style.padding = '2px 8px';
+        chip.style.borderRadius = '999px';
+        chip.style.background = 'rgba(148, 163, 184, 0.14)';
+        chip.style.color = '#cbd5e1';
+        chipWrap.appendChild(chip);
       });
-      card.appendChild(grid);
+      summary.appendChild(chipWrap);
     }
 
-    list.appendChild(card);
+    if (vPhotos.length) {
+      const countEl = document.createElement('span');
+      countEl.textContent = `${vPhotos.length}枚`;
+      countEl.style.marginLeft = 'auto';
+      countEl.style.fontSize = '11px';
+      countEl.style.color = '#94a3b8';
+      summary.appendChild(countEl);
+    }
+
+    details.appendChild(summary);
+
+    const body = document.createElement('div');
+    body.style.padding = '10px 14px 14px';
+    body.style.borderTop = '1px solid rgba(148, 163, 184, 0.14)';
+
+    if (companions.length) {
+      const compRow = document.createElement('div');
+      compRow.style.display = 'flex';
+      compRow.style.alignItems = 'center';
+      compRow.style.gap = '6px';
+      compRow.style.flexWrap = 'wrap';
+
+      const label = document.createElement('span');
+      label.textContent = '同行者';
+      label.style.fontSize = '11px';
+      label.style.color = '#94a3b8';
+      compRow.appendChild(label);
+
+      companions.forEach((name) => {
+        const tag = document.createElement('span');
+        tag.textContent = name;
+        tag.style.fontSize = '12px';
+        tag.style.padding = '2px 9px';
+        tag.style.borderRadius = '6px';
+        tag.style.background = 'rgba(79, 119, 93, 0.18)';
+        tag.style.border = '1px solid rgba(79, 119, 93, 0.35)';
+        compRow.appendChild(tag);
+      });
+      body.appendChild(compRow);
+    }
+
+    if (v.summary) {
+      const p = document.createElement('p');
+      p.className = 'meta-item';
+      p.style.margin = '8px 0 0';
+      p.textContent = v.summary;
+      body.appendChild(p);
+    }
+
+    if (vPhotos.length) {
+      const grid = createCompactPhotoGrid(vPhotos, city.city_name, 72, 96);
+      grid.style.marginTop = '10px';
+      body.appendChild(grid);
+    }
+
+    details.appendChild(body);
+    list.appendChild(details);
   });
 
   wrap.appendChild(list);
@@ -220,22 +324,7 @@ async function init() {
   document.getElementById('city-visits').textContent = `${visitCount}回`;
   document.getElementById('city-photo-count').textContent = `${(city.photos || []).length}枚`;
 
-  const datesText = visits.length
-    ? visits
-        .map((v) => {
-          const s = formatDateLabel(v.visit_start);
-          const e = formatDateLabel(v.visit_end);
-          return e && e !== s ? `${s}〜${e}` : s;
-        })
-        .filter(Boolean)
-        .join(', ')
-    : city.visit_dates || '-';
-
-  document.getElementById('city-visit-dates').textContent = `訪問時期: ${datesText}`;
-  document.getElementById('city-companions').textContent =
-    (latestVisit?.companions || city.companions) ? `同行: ${latestVisit?.companions || city.companions}` : '';
-  document.getElementById('city-highlights').textContent =
-    (latestVisit?.highlights || city.highlights) ? `ハイライト: ${latestVisit?.highlights || city.highlights}` : '';
+  hideSummaryMetaLines();
   document.getElementById('city-summary').textContent = latestVisit?.summary || city.summary || '';
 
   renderVisitTimeline(city, visits);
