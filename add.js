@@ -319,67 +319,80 @@ function renderSpots() {
     const actions = document.createElement('div');
     actions.className = 'spot-actions';
 
-    const addPhotoBtn = document.createElement('button');
-    addPhotoBtn.type = 'button';
-    addPhotoBtn.className = 'btn-mini';
-    addPhotoBtn.textContent = '写真を追加';
-    addPhotoBtn.onclick = () => {
-      const picker = document.createElement('input');
-      picker.type = 'file';
-      picker.accept = 'image/*';
-      picker.multiple = true;
-      picker.onchange = async (e) => {
-        const files = Array.from(e.target.files || []);
-        const nextPhotos = [...photos];
-        for (const file of files) {
-          const item = await compressImageToDataUrl(file, 1200, 0.8);
-          nextPhotos.push({ url: item.url, caption: item.caption });
-        }
-        spots[i] = { ...s, photos: nextPhotos };
-        renderSpots();
-      };
-      picker.click();
-    };
-
-    const selectPhotoBtn = document.createElement('button');
-    selectPhotoBtn.type = 'button';
-    selectPhotoBtn.className = `btn-mini ${ui.selecting ? 'is-active' : ''}`;
-    selectPhotoBtn.textContent = ui.selecting ? '選択終了' : '写真を選択して削除';
-    selectPhotoBtn.disabled = photos.length === 0;
-    selectPhotoBtn.onclick = () => {
-      ui.selecting = !ui.selecting;
-      if (!ui.selecting) ui.selected.clear();
-      renderSpots();
-    };
-
-    actions.appendChild(addPhotoBtn);
-    actions.appendChild(selectPhotoBtn);
-
-    if (ui.selecting && selectedCount > 0) {
-      const deleteSelectedBtn = document.createElement('button');
-      deleteSelectedBtn.type = 'button';
-      deleteSelectedBtn.className = 'btn-mini is-active';
-      deleteSelectedBtn.textContent = `選択写真を削除(${selectedCount})`;
-      deleteSelectedBtn.onclick = () => {
-        const nextPhotos = photos.filter((_, pIdx) => !ui.selected.has(pIdx));
-        spots[i] = { ...s, photos: nextPhotos };
-        ui.selected.clear();
+    if (ui.selecting) {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn-mini';
+      cancelBtn.textContent = 'キャンセル';
+      cancelBtn.onclick = () => {
         ui.selecting = false;
+        ui.selected.clear();
         renderSpots();
       };
-      actions.appendChild(deleteSelectedBtn);
-    }
+      actions.appendChild(cancelBtn);
 
-    const deleteSpotBtn = document.createElement('button');
-    deleteSpotBtn.type = 'button';
-    deleteSpotBtn.className = 'btn-mini is-danger';
-    deleteSpotBtn.textContent = 'スポットを削除';
-    deleteSpotBtn.onclick = () => {
-      spots.splice(i, 1);
-      spotCardUiState.clear();
-      renderSpots();
-    };
-    actions.appendChild(deleteSpotBtn);
+      if (selectedCount > 0) {
+        const deleteSelectedBtn = document.createElement('button');
+        deleteSelectedBtn.type = 'button';
+        deleteSelectedBtn.className = 'btn-mini is-active';
+        deleteSelectedBtn.textContent = `選択写真を削除(${selectedCount})`;
+        deleteSelectedBtn.onclick = () => {
+          const nextPhotos = photos.filter((_, pIdx) => !ui.selected.has(pIdx));
+          spots[i] = { ...s, photos: nextPhotos };
+          ui.selected.clear();
+          ui.selecting = false;
+          renderSpots();
+        };
+        actions.appendChild(deleteSelectedBtn);
+      }
+    } else {
+      const addPhotoBtn = document.createElement('button');
+      addPhotoBtn.type = 'button';
+      addPhotoBtn.className = 'btn-mini';
+      addPhotoBtn.textContent = '写真を追加';
+      addPhotoBtn.onclick = () => {
+        const picker = document.createElement('input');
+        picker.type = 'file';
+        picker.accept = 'image/*';
+        picker.multiple = true;
+        picker.onchange = async (e) => {
+          const files = Array.from(e.target.files || []);
+          const nextPhotos = [...photos];
+          for (const file of files) {
+            const item = await compressImageToDataUrl(file, 1200, 0.8);
+            nextPhotos.push({ url: item.url, caption: item.caption });
+          }
+          spots[i] = { ...s, photos: nextPhotos };
+          renderSpots();
+        };
+        picker.click();
+      };
+
+      const selectPhotoBtn = document.createElement('button');
+      selectPhotoBtn.type = 'button';
+      selectPhotoBtn.className = 'btn-mini';
+      selectPhotoBtn.textContent = '写真を選択して削除';
+      selectPhotoBtn.disabled = photos.length === 0;
+      selectPhotoBtn.onclick = () => {
+        ui.selecting = true;
+        ui.selected.clear();
+        renderSpots();
+      };
+
+      const deleteSpotBtn = document.createElement('button');
+      deleteSpotBtn.type = 'button';
+      deleteSpotBtn.className = 'btn-mini is-danger';
+      deleteSpotBtn.textContent = 'スポットを削除';
+      deleteSpotBtn.onclick = () => {
+        spots.splice(i, 1);
+        spotCardUiState.clear();
+        renderSpots();
+      };
+
+      actions.appendChild(addPhotoBtn);
+      actions.appendChild(selectPhotoBtn);
+      actions.appendChild(deleteSpotBtn);
+    }
 
     head.appendChild(title);
     head.appendChild(actions);

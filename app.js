@@ -326,19 +326,13 @@ function renderCitySpots(spots) {
     const photos = Array.isArray(s.photos) ? s.photos : [];
     if (photos.length) {
       const imgsWrap = document.createElement('div');
-      imgsWrap.style.display = 'flex';
-      imgsWrap.style.gap = '6px';
-      imgsWrap.style.flexWrap = 'wrap';
+      imgsWrap.className = 'panel-spot-photos';
 
       photos.forEach((p) => {
         const img = document.createElement('img');
         img.src = p.url;
         img.alt = p.caption || s.name;
         img.loading = 'lazy';
-        img.style.width = '72px';
-        img.style.height = '54px';
-        img.style.objectFit = 'cover';
-        img.style.borderRadius = '6px';
         imgsWrap.appendChild(img);
       });
 
@@ -347,6 +341,11 @@ function renderCitySpots(spots) {
 
     spotsContainer.appendChild(block);
   });
+}
+
+function getCityDedupKey(city) {
+  const name = (city.city_name_en || city.city_name || '').trim().toLowerCase();
+  return `${city.country_code || ''}__${name}`;
 }
 
 function selectCity(city, shouldFocus = true) {
@@ -373,7 +372,17 @@ function selectCity(city, shouldFocus = true) {
   renderPhotos('city-photos', city.photos || []);
 
   if (country) {
-    const countryCities = travelData.cities.filter((c) => c.country_code === country.country_code);
+    const rawCountryCities = travelData.cities.filter((c) => c.country_code === country.country_code);
+    const countryCities = [];
+    const seenCityKeys = new Set();
+
+    for (const c of rawCountryCities) {
+      const key = getCityDedupKey(c);
+      if (seenCityKeys.has(key)) continue;
+      seenCityKeys.add(key);
+      countryCities.push(c);
+    }
+
     const allPhotos = countryCities.flatMap((c) =>
       (c.photos || []).map((p) => ({ ...p, caption: `${c.city_name} - ${p.caption}` }))
     );
@@ -448,8 +457,17 @@ searchInput.addEventListener('input', () => {
     );
   });
 
+  const uniqueMatches = [];
+  const seenCities = new Set();
+  for (const city of matches) {
+    const key = getCityDedupKey(city);
+    if (seenCities.has(key)) continue;
+    seenCities.add(key);
+    uniqueMatches.push(city);
+  }
+
   searchResults.innerHTML = '';
-  matches.forEach((city) => {
+  uniqueMatches.forEach((city) => {
     const country = travelData.countries.find((c) => c.country_code === city.country_code);
     const li = document.createElement('li');
     const enLabel = [city.city_name_en, country?.country_name_en].filter(Boolean).join(', ');
@@ -463,7 +481,7 @@ searchInput.addEventListener('input', () => {
     searchResults.appendChild(li);
   });
 
-  searchResults.classList.toggle('hidden', matches.length === 0);
+  searchResults.classList.toggle('hidden', uniqueMatches.length === 0);
 });
 
 const raycaster = new THREE.Raycaster();
@@ -513,11 +531,40 @@ function mergeSavedData(baseData) {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return baseData;
     const saved = JSON.parse(raw);
-    const countryMap = new Map((baseData.countries || []).map((c) => [c.country_code, c]));
-    (saved.countries || []).forEach((c) => countryMap.set(c.country_code, c));
 
-    const cityMap = new Map((baseData.cities || []).map((c) => [c.city_id, c]));
-    (saved.cities || []).forEach((c) => cityMap.set(c.city_id, c));
+    const countryMap = new Map((baseData.countries || []).map((c) => [c.country_code, { ...c }]));
+    (saved.countries || []).forEach((c) => {
+      const prev = countryMap.get(c.country_code) || {};
+      countryMap.set(c.country_code, {
+        ...prev,
+        ...c,
+        visits: Array.isArray(c.visits) ? c.visits : (prev.visits || [])
+      });
+    });
+
+    const cityMap = new Map();
+    const putCity = (c) => {
+      const key = getCityDedupKey(c);
+      const prev = cityMap.get(key);
+      if (!prev) {
+        cityMap.set(key, { ...c });
+        return;
+      }
+      const mergedPhotos = [...(prev.photos || []), ...(c.photos || [])].filter((p, idx, arr) =>
+        arr.findIndex((x) => x.url === p.url) === idx
+      );
+      const mergedSpots = [...(prev.spots || []), ...(c.spots || [])];
+      cityMap.set(key, {
+        ...prev,
+        ...c,
+        visit_count: Math.max(prev.visit_count || 1, c.visit_count || 1),
+        photos: mergedPhotos,
+        spots: mergedSpots
+      });
+    };
+
+    (baseData.cities || []).forEach(putCity);
+    (saved.cities || []).forEach(putCity);
 
     return {
       countries: Array.from(countryMap.values()),
