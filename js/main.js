@@ -26,6 +26,23 @@ function selectCity(city, shouldFocus = true, highlightCity = true) {
   panel.render(travelData, city, { highlightCity });
 }
 
+function selectCountry(country) {
+  const citiesInCountry = (travelData.cities || []).filter(
+    (city) => city.country_code === country.country_code
+  );
+  const representativeCity = citiesInCountry[0];
+
+  if (representativeCity) {
+    globe.focusCity(representativeCity);
+    panel.render(travelData, representativeCity, { highlightCity: false });
+    return;
+  }
+
+  if (typeof globe.focusCountry === 'function') {
+    globe.focusCountry(country);
+  }
+}
+
 const searchInput = document.getElementById('search-input');
 const searchResults = document.getElementById('search-results');
 
@@ -33,6 +50,31 @@ searchInput?.addEventListener('input', () => {
   const q = searchInput.value.trim().toLowerCase();
   if (!q) {
     searchResults?.classList.add('hidden');
+    return;
+  }
+
+  const countryMatches = (travelData.countries || []).filter((country) => {
+    const ja = (country.country_name || '').toLowerCase();
+    const en = (country.country_name_en || '').toLowerCase();
+    const code = (country.country_code || '').toLowerCase();
+    return ja.includes(q) || en.includes(q) || code.includes(q);
+  });
+
+  searchResults.innerHTML = '';
+
+  if (countryMatches.length > 0) {
+    countryMatches.forEach((country) => {
+      const li = document.createElement('li');
+      const subLabel = [country.country_name_en, country.region].filter(Boolean).join(' · ');
+      li.innerHTML = `<span>${country.country_name || country.country_name_en}</span><small>${subLabel}</small>`;
+      li.onclick = () => {
+        searchInput.value = '';
+        searchResults.classList.add('hidden');
+        selectCountry(country);
+      };
+      searchResults.appendChild(li);
+    });
+    searchResults.classList.remove('hidden');
     return;
   }
 
@@ -57,7 +99,6 @@ searchInput?.addEventListener('input', () => {
     uniqueMatches.push(city);
   }
 
-  searchResults.innerHTML = '';
   uniqueMatches.forEach((city) => {
     const country = (travelData.countries || []).find(
       (c) => c.country_code === city.country_code
@@ -78,7 +119,7 @@ searchInput?.addEventListener('input', () => {
 
 async function init() {
   travelData = await loadTravelData('data.json');
-  globe.renderPins(travelData.cities);
+  globe.renderPins(travelData.cities, travelData.countries);
 
   const initialCity =
     (travelData.cities || []).find((c) => c.country_code === 'JP') || travelData.cities?.[0];

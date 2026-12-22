@@ -4,6 +4,7 @@ const CSS2DRenderer = window.CSS2DRenderer;
 const CSS2DObject = window.CSS2DObject;
 
 const GLOBE_RADIUS = 100;
+const CITY_EXPAND_DISTANCE = 250;
 
 export function createGlobe({ container, onPinSelect, onResetClick }) {
   const scene = new THREE.Scene();
@@ -155,36 +156,141 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
 
   const pinGroup = new THREE.Group();
   globeGroup.add(pinGroup);
-  const pinMeshes = [];
+  const cityPinItems = [];
+  const countryPinItems = [];
+  let cachedCities = [];
+  let cachedCountries = [];
+  let activeCountryCode = null;
+  let activeCityKey = null;
 
-  function renderPins(cities) {
-    pinMeshes.length = 0;
+  function getCityKey(city) {
+    return String(city?.city_id || `${city?.country_code || ''}:${city?.city_name_en || city?.city_name || ''}`);
+  }
+
+  function createPinVisual(lat, lng, { radius = 1.9, ringInner = 2.7, ringOuter = 3.8, color = 0xfacc15, userData }) {
+    const pos = latLngToVector3(lat, lng, GLOBE_RADIUS + 1.8);
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 16, 16),
+      new THREE.MeshBasicMaterial({ color })
+    );
+    dot.position.copy(pos);
+    dot.userData = userData;
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(ringInner, ringOuter, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95
+      })
+    );
+    ring.position.copy(pos);
+    ring.lookAt(new THREE.Vector3(0, 0, 0));
+
+    pinGroup.add(dot);
+    pinGroup.add(ring);
+    return { dot, ring, baseRingScale: 1 };
+  }
+
+  function resolveCountryCoord(countryCode, citiesInCountry, countryMap) {
+    const countryMeta = countryMap.get(countryCode);
+    if (typeof countryMeta?.lat === 'number' && typeof countryMeta?.lng === 'number') {
+      return { lat: countryMeta.lat, lng: countryMeta.lng };
+    }
+
+    const sum = citiesInCountry.reduce(
+      (acc, city) => ({
+        lat: acc.lat + Number(city.lat || 0),
+        lng: acc.lng + Number(city.lng || 0)
+      }),
+      { lat: 0, lng: 0 }
+    );
+
+    const count = citiesInCountry.length || 1;
+    return { lat: sum.lat / count, lng: sum.lng / count };
+  }
+
+  function groupCitiesByCountry(cities, countries = []) {
+    const countryMap = new Map(
+      (countries || [])
+        .filter((c) => c?.country_code)
+        .map((c) => [c.country_code, c])
+    );
+
+    const map = new Map();
+    (cities || []).forEach((city) => {
+      const code = city.country_code || 'UNKNOWN';
+      if (!map.has(code)) {
+        map.set(code, {
+          country_code: code,
+          cities: [],
+          representative: city
+        });
+      }
+      map.get(code).cities.push(city);
+    });
+
+    return Array.from(map.values()).map((group) => {
+      const coord = resolveCountryCoord(group.country_code, group.cities, countryMap);
+      return {
+        ...group,
+        lat: coord.lat,
+        lng: coord.lng
+      };
+    });
+  }
+
+  function renderPins(cities, countries = []) {
+    cachedCities = cities || [];
+    cachedCountries = countries || cachedCountries;
+    cityPinItems.length = 0;
+    countryPinItems.length = 0;
     while (pinGroup.children.length) pinGroup.remove(pinGroup.children[0]);
 
-    (cities || []).forEach((city) => {
-      const pos = latLngToVector3(city.lat, city.lng, GLOBE_RADIUS + 1.8);
-      const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(1.9, 16, 16),
-        new THREE.MeshBasicMaterial({ color: 0xfacc15 })
-      );
-      dot.position.copy(pos);
-      dot.userData = { city };
+    const countryGroups = groupCitiesByCountry(cachedCities, cachedCountries);
+    countryGroups.forEach((group) => {
+      const isMulti = group.cities.length > 1;
+      const visual = createPinVisual(group.lat, group.lng, {
+        radius: isMulti ? 2.6 : 2.1,
+        ringInner: isMulti ? 3.5 : 2.8,
+        ringOuter: isMulti ? 4.9 : 3.9,
+        color: 0x38bdf8,
+        userData: { kind: 'country', countryCode: group.country_code, city: group.representative }
+      });
+      countryPinItems.push({ ...visual, countryCode: group.country_code, city: group.representative });
+    });
 
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(2.7, 3.8, 24),
-        new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.95
-        })
-      );
-      ring.position.copy(pos);
-      ring.lookAt(new THREE.Vector3(0, 0, 0));
+    cachedCities.forEach((city) => {
+      const key = getCityKey(city);
+      const visual = createPinVisual(city.lat, city.lng, {
+        radius: 1.8,
+        ringInner: 2.5,
+        ringOuter: 3.5,
+        color: 0xfacc15,
+        userData: { kind: 'city', cityKey: key, city }
+      });
+      cityPinItems.push({ ...visual, cityKey: key, countryCode: city.country_code, city });
+    });
 
-      pinGroup.add(dot);
-      pinGroup.add(ring);
-      pinMeshes.push(dot);
+    updatePinVisibility();
+  }
+
+  function updatePinVisibility() {
+    const dist = camera.position.length();
+    const expandCities = dist <= CITY_EXPAND_DISTANCE;
+
+    countryPinItems.forEach((item) => {
+      const show = !expandCities && item.countryCode !== activeCountryCode;
+      item.dot.visible = show;
+      item.ring.visible = show;
+    });
+
+    cityPinItems.forEach((item) => {
+      const inFocusedCountry = activeCountryCode && item.countryCode === activeCountryCode;
+      const show = expandCities || Boolean(inFocusedCountry);
+      item.dot.visible = show;
+      item.ring.visible = show;
     });
   }
 
@@ -194,11 +300,40 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
   });
 
   function focusCity(city) {
+    if (!city) return;
+    activeCountryCode = city.country_code || null;
+    activeCityKey = getCityKey(city);
+    updatePinVisibility();
+
     const targetVec = latLngToVector3(city.lat, city.lng, 1).normalize();
-    const currentDist = Math.max(230, Math.min(350, camera.position.length()));
+    const currentDist = Math.max(200, Math.min(240, camera.position.length()));
     cameraAnim = {
       startPos: camera.position.clone(),
       endPos: targetVec.multiplyScalar(currentDist),
+      progress: 0
+    };
+  }
+
+  function focusCountry(country) {
+    const code = country?.country_code;
+    const citiesInCountry = cachedCities.filter((c) => c.country_code === code);
+    const rep = citiesInCountry[0];
+    if (!rep) return;
+
+    activeCountryCode = code || null;
+    activeCityKey = null;
+    updatePinVisibility();
+
+    const countryMap = new Map(
+      (cachedCountries || [])
+        .filter((c) => c?.country_code)
+        .map((c) => [c.country_code, c])
+    );
+    const coord = resolveCountryCoord(code, citiesInCountry, countryMap);
+    const targetVec = latLngToVector3(coord.lat, coord.lng, 1).normalize();
+    cameraAnim = {
+      startPos: camera.position.clone(),
+      endPos: targetVec.multiplyScalar(320),
       progress: 0
     };
   }
@@ -209,13 +344,28 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
     mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouse, camera);
-    const hits = raycaster.intersectObjects(pinMeshes);
+
+    const visibleDots = [
+      ...countryPinItems.filter((i) => i.dot.visible).map((i) => i.dot),
+      ...cityPinItems.filter((i) => i.dot.visible).map((i) => i.dot)
+    ];
+
+    const hits = raycaster.intersectObjects(visibleDots);
     if (hits.length > 0 && onPinSelect) {
-      onPinSelect(hits[0].object.userData.city);
+      const hitData = hits[0].object.userData;
+      if (hitData?.city) {
+        activeCountryCode = hitData.city.country_code || null;
+        activeCityKey = hitData.kind === 'city' ? getCityKey(hitData.city) : null;
+        updatePinVisibility();
+        onPinSelect(hitData.city);
+      }
     }
   });
 
   document.getElementById('btn-reset-view')?.addEventListener('click', () => {
+    activeCountryCode = null;
+    activeCityKey = null;
+    updatePinVisibility();
     cameraAnim = {
       startPos: camera.position.clone(),
       endPos: getJapanOverviewCamPos(350),
@@ -233,7 +383,7 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     });
   }
 
-  function animate() {
+  function animate(now = 0) {
     requestAnimationFrame(animate);
     if (cameraAnim) {
       cameraAnim.progress = Math.min(1, cameraAnim.progress + 0.03);
@@ -242,7 +392,16 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
       if (cameraAnim.progress >= 1) cameraAnim = null;
     }
     controls.update();
+    updatePinVisibility();
     updateCountryLabels();
+
+    const pulse = 1 + Math.sin(now * 0.006) * 0.22;
+    cityPinItems.forEach((item) => {
+      const isSelected = activeCityKey && item.cityKey === activeCityKey;
+      item.ring.scale.setScalar(isSelected ? pulse : 1);
+      item.ring.material.color.setHex(isSelected ? 0xfacc15 : 0xffffff);
+    });
+
     renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
   }
@@ -306,5 +465,5 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     } catch (_) {}
   }
 
-  return { renderPins, focusCity, loadEarthAssets };
+  return { renderPins, focusCity, focusCountry, loadEarthAssets };
 }

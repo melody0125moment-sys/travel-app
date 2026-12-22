@@ -109,14 +109,6 @@ function initDateSelects() {
 }
 
 // 島・都市・世界遺産対応のジオコーディング
-function buildGeocodeQueries(rawQuery) {
-  const q = rawQuery.trim();
-  const queries = [q];
-  if (PLACE_ALIASES[q]) queries.push(...PLACE_ALIASES[q]);
-  if (!/island|islands|島/i.test(q)) queries.push(`${q} island`);
-  return [...new Set(queries)];
-}
-
 function classifyPlaceType(item) {
   const cls = item.class || '';
   const type = item.type || '';
@@ -348,53 +340,6 @@ document.getElementById('photos')?.addEventListener('change', async (e) => {
   setStatus(`${state.photos.length}枚の写真を準備しました`);
 });
 
-// JSON一括インポート用UIをフォーム末尾に自動生成（HTML未変更でも使える）
-function mountBulkJsonImport() {
-  if (!form || document.getElementById('bulk-json-input')) return;
-  const box = document.createElement('div');
-  box.className = 'form-group full';
-  box.style.marginTop = '20px';
-  box.innerHTML = `
-    <label for="bulk-json-input">一括インポート（data.json形式 / 都市配列JSON）</label>
-    <textarea id="bulk-json-input" rows="4" placeholder='{"countries":[],"cities":[{"country_code":"PH","city_name":"カモテス諸島","place_type":"island","lat":10.68,"lng":124.38}]}'></textarea>
-    <div style="margin-top:8px;">
-      <button type="button" id="btn-bulk-import" class="btn-ghost">JSONをまとめて反映</button>
-    </div>
-  `;
-  form.appendChild(box);
-
-  document.getElementById('btn-bulk-import')?.addEventListener('click', () => {
-    try {
-      const raw = document.getElementById('bulk-json-input').value.trim();
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      const incomingCities = Array.isArray(parsed) ? parsed : parsed.cities || [];
-      const incomingCountries = Array.isArray(parsed) ? [] : parsed.countries || [];
-
-      const current = loadStorage();
-      const countryMap = new Map(current.countries.map((c) => [c.country_code, c]));
-      incomingCountries.forEach((c) => {
-        if (c.country_code) countryMap.set(c.country_code, { ...countryMap.get(c.country_code), ...c });
-      });
-
-      const cityMap = new Map(current.cities.map((c) => [getCityDedupKey(c), c]));
-      incomingCities.forEach((c) => {
-        const key = getCityDedupKey(c);
-        const prev = cityMap.get(key);
-        cityMap.set(key, prev ? { ...prev, ...c, photos: [...(prev.photos || []), ...(c.photos || [])] } : c);
-      });
-
-      saveStorage({
-        countries: Array.from(countryMap.values()),
-        cities: Array.from(cityMap.values())
-      });
-      setStatus(`${incomingCities.length}件の都市・島データをまとめて保存しました`);
-    } catch (err) {
-      setStatus(`JSONの形式エラー: ${err.message}`, true);
-    }
-  });
-}
-
 form?.addEventListener('submit', (e) => {
   e.preventDefault();
   const fd = new FormData(form);
@@ -462,8 +407,10 @@ form?.addEventListener('submit', (e) => {
   }
 
   saveStorage(current);
-  setStatus(`「${cityName}」を保存しました！地球儀へ戻ると反映されます。`);
+  setStatus(`「${cityName}」を保存しました！地球儀へ戻ります...`);
+  window.setTimeout(() => {
+    window.location.href = '../index.html';
+  }, 450);
 });
 
 initDateSelects();
-mountBulkJsonImport();

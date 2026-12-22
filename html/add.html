@@ -6,18 +6,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>記録を追加 - Voyage Log</title>
     <link rel="stylesheet" href="../css/base.css" />
-  <link rel="stylesheet" href="../css/add.css" />
+    <link rel="stylesheet" href="../css/add.css" />
 </head>
 
 <body>
     <header class="top-bar">
-        <a href="index.html" class="brand">
+        <a href="../index.html" class="brand">
             <span class="brand-dot"></span>
             <h1>VOYAGE LOG</h1>
         </a>
         <div class="action-buttons">
-    <a href="../index.html" class="btn-ghost">← 地球儀へ戻る</a>
-</div>
+            <a href="../index.html" class="btn-ghost">← 地球儀へ戻る</a>
+        </div>
     </header>
 
     <main class="add-page-wrap">
@@ -83,42 +83,42 @@
                     <input id="lng" name="lng" type="number" step="any" required />
                 </div>
 
-               <div class="form-group">
-          <label for="visit_start_year">訪問開始日</label>
-          <div class="date-select-row">
-            <div class="date-unit">
-              <select id="visit_start_year" aria-label="開始年"></select>
-              <span>年</span>
-            </div>
-            <div class="date-unit">
-              <select id="visit_start_month" aria-label="開始月"></select>
-              <span>月</span>
-            </div>
-            <div class="date-unit">
-              <select id="visit_start_day" aria-label="開始日"></select>
-              <span>日</span>
-            </div>
-          </div>
-          <input id="visit_start" name="visit_start" type="hidden" required />
-        </div>
-        <div class="form-group">
-          <label for="visit_end_year">訪問終了日</label>
-          <div class="date-select-row">
-            <div class="date-unit">
-              <select id="visit_end_year" aria-label="終了年"></select>
-              <span>年</span>
-            </div>
-            <div class="date-unit">
-              <select id="visit_end_month" aria-label="終了月"></select>
-              <span>月</span>
-            </div>
-            <div class="date-unit">
-              <select id="visit_end_day" aria-label="終了日"></select>
-              <span>日</span>
-            </div>
-          </div>
-          <input id="visit_end" name="visit_end" type="hidden" required />
-        </div>
+                <div class="form-group">
+                    <label for="visit_start_year">訪問開始日</label>
+                    <div class="date-select-row">
+                        <div class="date-unit">
+                            <select id="visit_start_year" aria-label="開始年"></select>
+                            <span>年</span>
+                        </div>
+                        <div class="date-unit">
+                            <select id="visit_start_month" aria-label="開始月"></select>
+                            <span>月</span>
+                        </div>
+                        <div class="date-unit">
+                            <select id="visit_start_day" aria-label="開始日"></select>
+                            <span>日</span>
+                        </div>
+                    </div>
+                    <input id="visit_start" name="visit_start" type="hidden" required />
+                </div>
+                <div class="form-group">
+                    <label for="visit_end_year">訪問終了日</label>
+                    <div class="date-select-row">
+                        <div class="date-unit">
+                            <select id="visit_end_year" aria-label="終了年"></select>
+                            <span>年</span>
+                        </div>
+                        <div class="date-unit">
+                            <select id="visit_end_month" aria-label="終了月"></select>
+                            <span>月</span>
+                        </div>
+                        <div class="date-unit">
+                            <select id="visit_end_day" aria-label="終了日"></select>
+                            <span>日</span>
+                        </div>
+                    </div>
+                    <input id="visit_end" name="visit_end" type="hidden" required />
+                </div>
 
                 <div class="form-group">
                     <label for="companions">同行者</label>
@@ -165,7 +165,7 @@
             </div>
 
             <div class="form-actions">
-                <a href="index.html" class="btn-ghost">キャンセル</a>
+                <a href="../index.html" class="btn-ghost">キャンセル</a>
                 <button type="submit" class="btn-primary">この1回分を保存</button>
             </div>
             <p id="status-msg" class="status-msg"></p>
