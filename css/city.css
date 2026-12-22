@@ -1,0 +1,236 @@
+.city-detail-page .top-bar {
+  position: fixed;
+  top: 20px;
+  left: 24px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  width: auto;
+  max-width: calc(100% - 48px);
+  margin: 0;
+  padding: 0;
+}
+
+.city-detail-page .top-bar .brand,
+.city-detail-page .top-bar .action-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.city-detail-page .add-page-wrap {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 84px 24px 64px;
+}
+
+.city-detail-page .location-header h2 {
+  font-size: 24px;
+  margin-bottom: 2px;
+}
+
+.city-detail-page .sub-en {
+  font-size: 12px;
+  color: var(--accent-ice);
+  margin-bottom: 4px;
+}
+
+.city-detail-page .coords {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.city-detail-page .stats-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.city-detail-page .stat-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.city-detail-page .stat-label {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.city-detail-page .stat-value {
+  font-size: 18px;
+  color: #ffffff;
+}
+
+.city-detail-page .meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+
+.city-detail-page .visit-dates {
+  color: var(--accent-ice);
+}
+
+.city-detail-page .meta-item {
+  color: #cbd5e1;
+}
+
+.city-detail-page .summary-text {
+  font-size: 13px;
+  line-height: 1.65;
+  color: #e2e8f0;
+  margin-bottom: 18px;
+}
+
+.city-detail-page .section-title {
+  margin-top: 24px;
+}
+
+.city-detail-page .panel-spot-block {
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 14px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.city-detail-page .panel-spot-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-ice);
+  margin-bottom: 8px;
+}
+
+.city-detail-page .panel-spot-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.city-detail-page .panel-spot-photos img {
+  width: 72px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.city-detail-page .photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.city-detail-page .photo-card {
+  position: relative;
+  margin: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  aspect-ratio: 4 / 3;
+  background: #0f172a;
+  cursor: pointer;
+}
+
+.city-detail-page .photo-card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.city-detail-page .photo-caption {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 6px 8px;
+  font-size: 10px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+}
+
+.city-detail-page .lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.city-detail-page .lightbox.hidden {
+  display: none;
+}
+
+.city-detail-page .lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 17, 0.86);
+  backdrop-filter: blur(8px);
+}
+
+.city-detail-page .lightbox-inner {
+  position: relative;
+  z-index: 1;
+  max-width: min(92vw, 1080px);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--panel-navy);
+  border: 1px solid var(--border-light);
+  border-radius: 16px;
+  padding: 16px;
+}
+
+.city-detail-page .lightbox-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.city-detail-page .lightbox-caption {
+  font-size: 13px;
+  color: var(--text-white);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.city-detail-page .lightbox-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.city-detail-page .lightbox-img {
+  max-width: 100%;
+  max-height: calc(90vh - 96px);
+  object-fit: contain;
+  border-radius: 10px;
+  background: #040814;
+}
+
+@media (max-width: 768px) {
+  .city-detail-page .top-bar {
+    top: 12px;
+    left: 12px;
+    max-width: calc(100% - 24px);
+  }
+
+  .city-detail-page .add-page-wrap {
+    padding: 84px 12px 48px;
+  }
+}

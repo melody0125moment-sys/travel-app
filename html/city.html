@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>都市詳細 - Voyage Log</title>
+ <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/index.css" />
+  <link rel="stylesheet" href="../css/city.css" />
+</head>
+<body class="city-detail-page">
+  <header class="top-bar">
+    <a href="../index.html" class="brand">
+      <span class="brand-dot"></span>
+      <h1>VOYAGE LOG</h1>
+    </a>
+    <div class="action-buttons">
+      <a href="../index.html" class="btn-ghost">← 地球儀へ戻る</a>
+      <a href="add.html" class="btn-primary">＋ 記録を追加</a>
+    </div>
+  </header>
+
+  <main class="add-page-wrap">
+    <section class="add-card">
+      <span id="city-country-badge" class="badge">COUNTRY</span>
+      <div class="location-header">
+        <h2 id="city-name">-</h2>
+        <p id="city-sub-en" class="sub-en"></p>
+        <p id="city-coords" class="coords"></p>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-card">
+          <span class="stat-label">訪問回数</span>
+          <strong id="city-visits" class="stat-value">0回</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">写真枚数</span>
+          <strong id="city-photo-count" class="stat-value">0枚</strong>
+        </div>
+      </div>
+
+      <div class="meta-list">
+        <p id="city-visit-dates" class="visit-dates"></p>
+        <p id="city-companions" class="meta-item"></p>
+        <p id="city-highlights" class="meta-item"></p>
+      </div>
+
+      <div id="city-spots" class="meta-list"></div>
+      <p id="city-summary" class="summary-text"></p>
+
+      <h3 class="section-title">CITY PHOTOS</h3>
+      <div id="city-photos" class="photo-grid"></div>
+    </section>
+  </main>
+
+  <div id="photo-lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="写真拡大表示">
+    <div class="lightbox-backdrop"></div>
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <p id="lightbox-caption" class="lightbox-caption"></p>
+        <div class="lightbox-actions">
+          <a id="lightbox-download" class="btn-ghost" download="voyage-photo.webp">保存</a>
+          <button id="lightbox-close" type="button" class="btn-primary">閉じる</button>
+        </div>
+      </div>
+      <img id="lightbox-img" class="lightbox-img" alt="" />
+    </div>
+  </div>
+
+  <script type="module" src="../js/city-detail.js"></script>
+</body>
+</html>

@@ -5,8 +5,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>記録を追加 - Voyage Log</title>
-    <link rel="stylesheet" href="base.css" />
-    <link rel="stylesheet" href="add.css" />
+    <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/add.css" />
 </head>
 
 <body>
@@ -16,8 +16,8 @@
             <h1>VOYAGE LOG</h1>
         </a>
         <div class="action-buttons">
-            <a href="index.html" class="btn-ghost">← 地球儀へ戻る</a>
-        </div>
+    <a href="../index.html" class="btn-ghost">← 地球儀へ戻る</a>
+</div>
     </header>
 
     <main class="add-page-wrap">
@@ -31,7 +31,7 @@
         <form id="record-form" class="add-card">
             <div class="form-grid">
                 <div class="form-group full">
-                    <label for="geocode_query">都市名・国名・世界遺産から自動取得</label>
+                    <label for="geocode_query">都市名・島名から自動取得</label>
                     <div style="display: flex; gap: 8px;">
                         <input id="geocode_query" placeholder="Zurich / チェンマイ / モン・サン・ミシェル" style="flex: 1;" />
                         <button type="button" id="btn-geocode" class="btn-ghost">検索</button>
@@ -172,7 +172,7 @@
         </form>
     </main>
 
-    <script src="add.js"></script>
+    <script src="../js/add.js"></script>
 </body>
 
 </html>
