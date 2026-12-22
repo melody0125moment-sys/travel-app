@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voyage Globe - 旅行記録</title>
+  <link rel="stylesheet" href="base.css" />
+  <link rel="stylesheet" href="index.css" />
+</head>
+
+<body class="globe-page">
+  <div id="globe-container"></div>
+
+  <header class="top-bar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <h1>VOYAGE LOG</h1>
+    </div>
+
+    <div class="search-box">
+      <input type="text" id="search-input" placeholder="都市・国を検索" autocomplete="off" />
+      <ul id="search-results" class="search-dropdown hidden"></ul>
+    </div>
+
+    <div class="action-buttons">
+      <button id="btn-reset-view" class="btn-ghost" title="日本を正面にした全体視点">
+        ◎ 全体表示
+      </button>
+      <a href="add.html" class="btn-primary">
+        ＋ 記録を追加
+      </a>
+    </div>
+  </header>
+
+  <aside id="detail-panel" class="detail-panel">
+    <div class="panel-tabs">
+      <button class="tab-btn active" data-tab="city">都市の記録</button>
+      <button class="tab-btn" data-tab="country">国のまとめ</button>
+    </div>
+
+    <div id="view-city" class="panel-content">
+      <div class="location-header">
+        <span id="city-country-badge" class="badge">JAPAN</span>
+        <h2 id="city-name">東京</h2>
+        <p id="city-sub-en" class="sub-en">Tokyo, Japan</p>
+        <p id="city-coords" class="coords">35.6762° N, 139.6503° E</p>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-card">
+          <span class="stat-label">訪問回数</span>
+          <strong id="city-visits" class="stat-value">1回</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">写真枚数</span>
+          <strong id="city-photo-count" class="stat-value">1枚</strong>
+        </div>
+      </div>
+
+      <div class="meta-list">
+        <p id="city-visit-dates" class="visit-dates"></p>
+        <p id="city-companions" class="meta-item"></p>
+        <p id="city-highlights" class="meta-item"></p>
+        <div id="city-spots" class="meta-list"></div>
+      </div>
+
+      <p id="city-summary" class="summary-text"></p>
+
+      <h3 class="section-title">PHOTOS</h3>
+      <div id="city-photos" class="photo-grid"></div>
+    </div>
+
+    <div id="view-country" class="panel-content hidden">
+      <div class="location-header">
+        <span id="country-region-badge" class="badge">EAST ASIA</span>
+        <h2 id="country-name">日本</h2>
+        <p id="country-sub-en" class="sub-en">Japan</p>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-card">
+          <span class="stat-label">訪問都市数</span>
+          <strong id="country-city-count" class="stat-value">1都市</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">合計写真</span>
+          <strong id="country-photo-count" class="stat-value">1枚</strong>
+        </div>
+      </div>
+
+      <p id="country-memo" class="summary-text"></p>
+
+      <h3 class="section-title">VISITED CITIES</h3>
+      <div id="country-city-tags" class="tag-list"></div>
+
+      <h3 class="section-title">ALL COUNTRY PHOTOS</h3>
+      <div id="country-photos" class="photo-grid"></div>
+    </div>
+  </aside>
+
+  <script src="https://unpkg.com/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+    window.THREE = THREE;
+    window.OrbitControls = OrbitControls;
+    window.CSS2DRenderer = CSS2DRenderer;
+    window.CSS2DObject = CSS2DObject;
+
+    await import('./app.js');
+  </script>
+</body>
+
+</html>

@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>記録を追加 - Voyage Log</title>
+    <link rel="stylesheet" href="base.css" />
+    <link rel="stylesheet" href="add.css" />
+</head>
+
+<body>
+    <header class="top-bar">
+        <a href="index.html" class="brand">
+            <span class="brand-dot"></span>
+            <h1>VOYAGE LOG</h1>
+        </a>
+        <div class="action-buttons">
+            <a href="index.html" class="btn-ghost">← 地球儀へ戻る</a>
+        </div>
+    </header>
+
+    <main class="add-page-wrap">
+        <div class="add-header">
+            <div>
+                <span class="badge">NEW ENTRY</span>
+                <h2>旅行記録を追加</h2>
+            </div>
+        </div>
+
+        <form id="record-form" class="add-card">
+            <div class="form-grid">
+                <div class="form-group full">
+                    <label for="geocode_query">都市名・国名・世界遺産から自動取得</label>
+                    <div style="display: flex; gap: 8px;">
+                        <input id="geocode_query" placeholder="Zurich / チェンマイ / モン・サン・ミシェル" style="flex: 1;" />
+                        <button type="button" id="btn-geocode" class="btn-ghost">検索</button>
+                    </div>
+                    <div id="geocode-candidates" class="tag-list" style="margin-top: 8px;"></div>
+                </div>
+
+                <input type="hidden" id="country_code" name="country_code" value="JP" />
+
+                <div class="form-group full">
+                    <label for="region">地域（自動反映）</label>
+                    <select id="region" name="region">
+                        <option value="EAST ASIA">EAST ASIA</option>
+                        <option value="SOUTHEAST ASIA">SOUTHEAST ASIA</option>
+                        <option value="SOUTH ASIA">SOUTH ASIA</option>
+                        <option value="MIDDLE EAST">MIDDLE EAST</option>
+                        <option value="EUROPE">EUROPE</option>
+                        <option value="NORTH AMERICA">NORTH AMERICA</option>
+                        <option value="SOUTH AMERICA">SOUTH AMERICA</option>
+                        <option value="AFRICA">AFRICA</option>
+                        <option value="OCEANIA">OCEANIA</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="country_name">国名（日本語）</label>
+                    <input id="country_name" name="country_name" required />
+                </div>
+                <div class="form-group">
+                    <label for="country_name_en">国名（英語）</label>
+                    <input id="country_name_en" name="country_name_en" required />
+                </div>
+
+                <div class="form-group">
+                    <label for="city_name">都市名（日本語）</label>
+                    <input id="city_name" name="city_name" required />
+                </div>
+                <div class="form-group">
+                    <label for="city_name_en">都市名（英語）</label>
+                    <input id="city_name_en" name="city_name_en" required />
+                </div>
+
+                <div class="form-group">
+                    <label for="lat">緯度（Lat）</label>
+                    <input id="lat" name="lat" type="number" step="any" required />
+                </div>
+                <div class="form-group">
+                    <label for="lng">経度（Lng）</label>
+                    <input id="lng" name="lng" type="number" step="any" required />
+                </div>
+
+               <div class="form-group">
+          <label for="visit_start_year">訪問開始日</label>
+          <div class="date-select-row">
+            <div class="date-unit">
+              <select id="visit_start_year" aria-label="開始年"></select>
+              <span>年</span>
+            </div>
+            <div class="date-unit">
+              <select id="visit_start_month" aria-label="開始月"></select>
+              <span>月</span>
+            </div>
+            <div class="date-unit">
+              <select id="visit_start_day" aria-label="開始日"></select>
+              <span>日</span>
+            </div>
+          </div>
+          <input id="visit_start" name="visit_start" type="hidden" required />
+        </div>
+        <div class="form-group">
+          <label for="visit_end_year">訪問終了日</label>
+          <div class="date-select-row">
+            <div class="date-unit">
+              <select id="visit_end_year" aria-label="終了年"></select>
+              <span>年</span>
+            </div>
+            <div class="date-unit">
+              <select id="visit_end_month" aria-label="終了月"></select>
+              <span>月</span>
+            </div>
+            <div class="date-unit">
+              <select id="visit_end_day" aria-label="終了日"></select>
+              <span>日</span>
+            </div>
+          </div>
+          <input id="visit_end" name="visit_end" type="hidden" required />
+        </div>
+
+                <div class="form-group">
+                    <label for="companions">同行者</label>
+                    <input id="companions" name="companions" />
+                </div>
+                <div class="form-group">
+                    <label for="highlights">ハイライト（カンマ区切り可）</label>
+                    <input id="highlights" name="highlights" />
+                </div>
+
+                <div class="form-group full">
+                    <label>世界遺産・スポット（複数追加OK）</label>
+                    <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                        <select id="spot_type" style="min-width: 160px;">
+                            <option value="world_heritage">世界遺産</option>
+                            <option value="landmark">観光スポット</option>
+                            <option value="restaurant">レストラン</option>
+                            <option value="cafe">カフェ</option>
+                            <option value="goods">雑貨</option>
+                        </select>
+                        <input id="spot_name" placeholder="名称（例: チューリッヒ旧市街）" style="flex: 1; min-width: 200px;" />
+                        <button type="button" id="btn-spot-lookup" class="btn-ghost">候補検索</button>
+                        <button type="button" id="btn-add-spot" class="btn-ghost">＋ 追加</button>
+                    </div>
+                    <div id="spot-candidates" class="tag-list" style="margin-bottom: 8px;"></div>
+                    <ul id="spot-list" class="tag-list"></ul>
+                </div>
+
+                <div class="form-group full">
+                    <label for="summary">都市メモ・感想</label>
+                    <textarea id="summary" name="summary"></textarea>
+                </div>
+
+                <div class="form-group full">
+                    <label for="country_memo">国のまとめメモ</label>
+                    <textarea id="country_memo" name="country_memo"></textarea>
+                </div>
+
+                <div class="form-group full">
+                    <label for="photos">写真（自動リサイズ：長辺1600px・WebP 82%）</label>
+                    <input id="photos" name="photos" type="file" accept="image/*" multiple />
+                    <div id="photo-preview-list" class="photo-preview-list"></div>
+                </div>
+            </div>
+
+            <div class="form-actions">
+                <a href="index.html" class="btn-ghost">キャンセル</a>
+                <button type="submit" class="btn-primary">この1回分を保存</button>
+            </div>
+            <p id="status-msg" class="status-msg"></p>
+        </form>
+    </main>
+
+    <script src="add.js"></script>
+</body>
+
+</html>
