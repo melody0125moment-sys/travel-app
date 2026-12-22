@@ -1,5 +1,8 @@
 export const STORAGE_KEY = 'voyage_log_custom_data_v1';
 
+// GAS WebアプリのURLをここに設定（空文字なら data.json + localStorage のみで動作）
+export const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHufSS9aSC2xMsTLgU7mEWBjZ5C-t47BLu_3m6DOl3GBY-uVyLQ18vE4WGyA/exec';
+
 export function getCityDedupKey(city) {
   const name = (city.city_name_en || city.city_name || '').trim().toLowerCase();
   return `${city.country_code || ''}__${name}`;
@@ -17,6 +20,94 @@ export function getUniqueCountryCities(travelData, countryCode) {
     unique.push(c);
   }
   return unique;
+}
+
+function sortVisitsChronologically(visits) {
+  return [...(visits || [])].sort((a, b) => {
+    const da = String(a?.visit_start || '');
+    const db = String(b?.visit_start || '');
+    return da.localeCompare(db);
+  });
+}
+
+function normalizeSheetPayload(payload) {
+  const rawCountries = Array.isArray(payload?.countries) ? payload.countries : [];
+  const rawCities = Array.isArray(payload?.cities) ? payload.cities : [];
+  const rawVisits = Array.isArray(payload?.visits) ? payload.visits : [];
+  const rawPhotos = Array.isArray(payload?.photos) ? payload.photos : [];
+
+  const photosByVisit = new Map();
+  const photosByCity = new Map();
+  rawPhotos.forEach((p) => {
+    if (!p?.url) return;
+    const item = {
+      photo_id: p.photo_id || '',
+      url: p.url,
+      caption: p.caption || '',
+      taken_at: p.taken_at || ''
+    };
+    if (p.visit_id) {
+      const list = photosByVisit.get(String(p.visit_id)) || [];
+      list.push(item);
+      photosByVisit.set(String(p.visit_id), list);
+    }
+    if (p.city_id) {
+      const list = photosByCity.get(String(p.city_id)) || [];
+      list.push(item);
+      photosByCity.set(String(p.city_id), list);
+    }
+  });
+
+  const visitsByCity = new Map();
+  rawVisits.forEach((v) => {
+    const key = String(v?.city_id || '');
+    if (!key) return;
+    const vPhotos = v.visit_id ? photosByVisit.get(String(v.visit_id)) || [] : [];
+    const list = visitsByCity.get(key) || [];
+    list.push({
+      ...v,
+      photos: vPhotos
+    });
+    visitsByCity.set(key, list);
+  });
+
+  const cities = rawCities.map((c) => {
+    const cityKey = String(c.city_id || '');
+    const visits = sortVisitsChronologically(visitsByCity.get(cityKey) || []);
+    const cityPhotos = [
+      ...(photosByCity.get(cityKey) || []),
+      ...visits.flatMap((v) => v.photos || [])
+    ].filter((p, idx, arr) => arr.findIndex((x) => x.url === p.url) === idx);
+
+    const latestVisit = visits[visits.length - 1];
+    const visitDates = visits.length
+      ? visits
+          .map((v) => (v.visit_end && v.visit_end !== v.visit_start ? `${v.visit_start}〜${v.visit_end}` : v.visit_start))
+          .filter(Boolean)
+          .join(', ')
+      : c.visit_dates || '';
+
+    return {
+      ...c,
+      lat: Number(c.lat) || 0,
+      lng: Number(c.lng) || 0,
+      visits,
+      visit_count: visits.length > 0 ? visits.length : Number(c.visit_count) || 0,
+      visit_dates: visitDates,
+      companions: latestVisit?.companions ?? c.companions ?? '',
+      highlights: latestVisit?.highlights ?? c.highlights ?? '',
+      summary: latestVisit?.summary ?? c.summary ?? '',
+      photos: cityPhotos,
+      spots: Array.isArray(c.spots) ? c.spots : []
+    };
+  });
+
+  const countries = rawCountries.map((co) => ({
+    ...co,
+    visits: Array.isArray(co.visits) ? co.visits : []
+  }));
+
+  return { countries, cities };
 }
 
 export function mergeSavedData(baseData) {
@@ -40,17 +131,36 @@ export function mergeSavedData(baseData) {
       const key = getCityDedupKey(c);
       const prev = cityMap.get(key);
       if (!prev) {
-        cityMap.set(key, { ...c });
+        const visits = sortVisitsChronologically(c.visits || []);
+        cityMap.set(key, {
+          ...c,
+          visits,
+          visit_count: visits.length > 0 ? visits.length : c.visit_count || 0
+        });
         return;
       }
+
+      const mergedVisits = sortVisitsChronologically([
+        ...(prev.visits || []),
+        ...(c.visits || [])
+      ]).filter(
+        (v, idx, arr) =>
+          !v.visit_id || arr.findIndex((x) => x.visit_id === v.visit_id) === idx
+      );
+
       const mergedPhotos = [...(prev.photos || []), ...(c.photos || [])].filter(
         (p, idx, arr) => arr.findIndex((x) => x.url === p.url) === idx
       );
       const mergedSpots = [...(prev.spots || []), ...(c.spots || [])];
+
       cityMap.set(key, {
         ...prev,
         ...c,
-        visit_count: Math.max(prev.visit_count || 1, c.visit_count || 1),
+        visits: mergedVisits,
+        visit_count:
+          mergedVisits.length > 0
+            ? mergedVisits.length
+            : Math.max(prev.visit_count || 0, c.visit_count || 0),
         photos: mergedPhotos,
         spots: mergedSpots
       });
@@ -68,13 +178,37 @@ export function mergeSavedData(baseData) {
   }
 }
 
+export async function fetchSheetTravelData(apiUrl = GAS_API_URL) {
+  if (!apiUrl) return null;
+  const res = await fetch(apiUrl, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`GAS fetch failed: ${res.status}`);
+  const payload = await res.json();
+  if (payload && payload.ok === false) {
+    throw new Error(payload.error || 'GAS returned ok:false');
+  }
+  return normalizeSheetPayload(payload);
+}
+
 export async function loadTravelData(dataJsonUrl = 'data.json') {
+  let baseData = { countries: [], cities: [] };
+
   try {
     const res = await fetch(dataJsonUrl);
-    const baseData = res.ok ? await res.json() : { countries: [], cities: [] };
-    return mergeSavedData(baseData);
+    if (res.ok) baseData = await res.json();
   } catch (err) {
     console.warn('data.json 読み込み失敗:', err);
-    return { countries: [], cities: [] };
   }
+
+  if (GAS_API_URL) {
+    try {
+      const sheetData = await fetchSheetTravelData(GAS_API_URL);
+      if (sheetData && (sheetData.cities.length > 0 || sheetData.countries.length > 0)) {
+        return mergeSavedData(sheetData);
+      }
+    } catch (err) {
+      console.warn('GAS 読み込み失敗（ローカルへフォールバック）:', err);
+    }
+  }
+
+  return mergeSavedData(baseData);
 }
