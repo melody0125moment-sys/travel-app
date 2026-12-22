@@ -9,12 +9,16 @@ const SPOT_LABELS = {
   goods: '雑貨'
 };
 
+const SOLO_WORDS = new Set(['ひとり', '一人', 'ひとり旅', '一人旅', 'ソロ']);
+
 const lightbox = initLightbox();
 
 function formatDateLabel(raw) {
   if (!raw) return '';
   const str = String(raw).trim();
-  if (/^\d{4}-\d{2}(-\d{2})?$/.test(str)) return str;
+  if (/^\d{4}[-/]\d{2}([-/]\d{2})?$/.test(str)) {
+    return str.replace(/-/g, '/');
+  }
 
   const d = new Date(str);
   if (Number.isNaN(d.getTime())) return str;
@@ -26,9 +30,9 @@ function formatDateLabel(raw) {
   const dd = String(jst.getUTCDate()).padStart(2, '0');
 
   if (dd === '01' && str.includes('T')) {
-    return `${yyyy}-${mm}`;
+    return `${yyyy}/${mm}`;
   }
-  return `${yyyy}-${mm}-${dd}`;
+  return `${yyyy}/${mm}/${dd}`;
 }
 
 function getSortedVisits(city) {
@@ -55,7 +59,23 @@ function splitCompanions(raw) {
   return String(raw)
     .split(/[\/／・,、|]+/)
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter((s) => s && !SOLO_WORDS.has(s));
+}
+
+function groupSpotsByType(spots) {
+  const map = new Map();
+  (spots || []).forEach((s) => {
+    const type = s?.type || 'landmark';
+    if (!map.has(type)) {
+      map.set(type, {
+        type,
+        label: SPOT_LABELS[type] || type,
+        items: []
+      });
+    }
+    map.get(type).items.push(s);
+  });
+  return Array.from(map.values());
 }
 
 function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 72, minWidth = 96) {
@@ -116,24 +136,7 @@ function renderSpots(spots) {
   const container = document.getElementById('city-spots');
   if (!container) return;
   container.innerHTML = '';
-
-  (spots || []).forEach((s) => {
-    const block = document.createElement('div');
-    block.className = 'panel-spot-block';
-
-    const title = document.createElement('div');
-    title.className = 'panel-spot-title';
-    title.textContent = `[${SPOT_LABELS[s.type] || s.type}] ${s.name}`;
-    block.appendChild(title);
-
-    const photos = Array.isArray(s.photos) ? s.photos : [];
-    if (photos.length) {
-      const imgsWrap = createCompactPhotoGrid(photos, s.name, 72, 96);
-      imgsWrap.className = 'panel-spot-photos';
-      block.appendChild(imgsWrap);
-    }
-    container.appendChild(block);
-  });
+  container.style.display = 'none';
 }
 
 function renderVisitTimeline(city, visits) {
@@ -186,14 +189,17 @@ function renderVisitTimeline(city, visits) {
 
     const companions = splitCompanions(v.companions);
     const vPhotos = Array.isArray(v.photos) ? v.photos : [];
+    const vSpots = Array.isArray(v.spots) ? v.spots : [];
+    const spotGroups = groupSpotsByType(vSpots);
 
+    // ヘッダは「#番号・日付・同行者バッジだけ」に絞る
     const summary = document.createElement('summary');
     summary.style.listStyle = 'none';
     summary.style.cursor = 'pointer';
     summary.style.padding = '11px 14px';
     summary.style.display = 'flex';
     summary.style.alignItems = 'center';
-    summary.style.gap = '10px';
+    summary.style.gap = '8px';
     summary.style.flexWrap = 'wrap';
 
     const badge = document.createElement('span');
@@ -211,35 +217,34 @@ function renderVisitTimeline(city, visits) {
     summary.appendChild(badge);
     summary.appendChild(dateEl);
 
-    if (companions.length) {
-      const chipWrap = document.createElement('span');
-      chipWrap.style.display = 'inline-flex';
-      chipWrap.style.gap = '5px';
-      chipWrap.style.flexWrap = 'wrap';
-      companions.forEach((name) => {
-        const chip = document.createElement('span');
-        chip.textContent = name;
-        chip.style.fontSize = '11px';
-        chip.style.padding = '2px 8px';
-        chip.style.borderRadius = '999px';
-        chip.style.background = 'rgba(148, 163, 184, 0.14)';
-        chip.style.color = '#cbd5e1';
-        chipWrap.appendChild(chip);
-      });
-      summary.appendChild(chipWrap);
-    }
+    companions.forEach((name) => {
+      const chip = document.createElement('span');
+      chip.textContent = name;
+      chip.style.fontSize = '11px';
+      chip.style.padding = '2px 8px';
+      chip.style.borderRadius = '999px';
+      chip.style.background = 'rgba(148, 163, 184, 0.14)';
+      chip.style.color = '#cbd5e1';
+      summary.appendChild(chip);
+    });
 
-    if (vPhotos.length) {
-      const countEl = document.createElement('span');
-      countEl.textContent = `${vPhotos.length}枚`;
-      countEl.style.marginLeft = 'auto';
-      countEl.style.fontSize = '11px';
-      countEl.style.color = '#94a3b8';
-      summary.appendChild(countEl);
-    }
+    const toggleBtn = document.createElement('span');
+    toggleBtn.textContent = '開く ▾';
+    toggleBtn.style.marginLeft = 'auto';
+    toggleBtn.style.fontSize = '12px';
+    toggleBtn.style.padding = '3px 9px';
+    toggleBtn.style.borderRadius = '8px';
+    toggleBtn.style.border = '1px solid rgba(148, 163, 184, 0.3)';
+    toggleBtn.style.color = '#cbd5e1';
+    summary.appendChild(toggleBtn);
+
+    details.addEventListener('toggle', () => {
+      toggleBtn.textContent = details.open ? '閉じる ▴' : '開く ▾';
+    });
 
     details.appendChild(summary);
 
+    // 開いた中身
     const body = document.createElement('div');
     body.style.padding = '10px 14px 14px';
     body.style.borderTop = '1px solid rgba(148, 163, 184, 0.14)';
@@ -278,8 +283,75 @@ function renderVisitTimeline(city, visits) {
       body.appendChild(p);
     }
 
-    if (vPhotos.length) {
-      const grid = createCompactPhotoGrid(vPhotos, city.city_name, 72, 96);
+    // 種別ごとの開閉（世界遺産（〇件）、観光スポット（〇件）…）
+    if (spotGroups.length) {
+      const groupsWrap = document.createElement('div');
+      groupsWrap.style.marginTop = '12px';
+      groupsWrap.style.display = 'flex';
+      groupsWrap.style.flexDirection = 'column';
+      groupsWrap.style.gap = '6px';
+
+      spotGroups.forEach((g) => {
+        const gDetails = document.createElement('details');
+        gDetails.style.borderRadius = '8px';
+        gDetails.style.border = '1px solid rgba(148, 163, 184, 0.18)';
+        gDetails.style.background = 'rgba(2, 6, 23, 0.35)';
+        gDetails.style.overflow = 'hidden';
+
+        const gSummary = document.createElement('summary');
+        gSummary.style.cursor = 'pointer';
+        gSummary.style.padding = '8px 12px';
+        gSummary.style.fontSize = '13px';
+        gSummary.style.fontWeight = '600';
+        gSummary.textContent = `${g.label}（${g.items.length}件）`;
+        gDetails.appendChild(gSummary);
+
+        const gBody = document.createElement('div');
+        gBody.style.padding = '8px 12px 12px';
+        gBody.style.borderTop = '1px solid rgba(148, 163, 184, 0.12)';
+        gBody.style.display = 'flex';
+        gBody.style.flexDirection = 'column';
+        gBody.style.gap = '10px';
+
+        g.items.forEach((s) => {
+          const spotBox = document.createElement('div');
+
+          const title = document.createElement('div');
+          title.style.fontSize = '13px';
+          title.style.fontWeight = '600';
+          title.textContent = s.name;
+          spotBox.appendChild(title);
+
+          if (s.memo) {
+            const memo = document.createElement('div');
+            memo.style.fontSize = '12px';
+            memo.style.color = '#94a3b8';
+            memo.style.marginTop = '2px';
+            memo.textContent = s.memo;
+            spotBox.appendChild(memo);
+          }
+
+          const sPhotos = Array.isArray(s.photos) ? s.photos : [];
+          if (sPhotos.length) {
+            const grid = createCompactPhotoGrid(sPhotos, s.name, 72, 96);
+            grid.style.marginTop = '6px';
+            spotBox.appendChild(grid);
+          }
+
+          gBody.appendChild(spotBox);
+        });
+
+        gDetails.appendChild(gBody);
+        groupsWrap.appendChild(gDetails);
+      });
+
+      body.appendChild(groupsWrap);
+    }
+
+    // スポット未紐づけの回写真があれば下にまとめて表示
+    const unlinkedPhotos = vPhotos.filter((p) => !p.spot_id);
+    if (unlinkedPhotos.length) {
+      const grid = createCompactPhotoGrid(unlinkedPhotos, city.city_name, 72, 96);
       grid.style.marginTop = '10px';
       body.appendChild(grid);
     }

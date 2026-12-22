@@ -35,17 +35,28 @@ function normalizeSheetPayload(payload) {
   const rawCities = Array.isArray(payload?.cities) ? payload.cities : [];
   const rawVisits = Array.isArray(payload?.visits) ? payload.visits : [];
   const rawPhotos = Array.isArray(payload?.photos) ? payload.photos : [];
+  const rawSpots = Array.isArray(payload?.spots) ? payload.spots : [];
 
+  const photosBySpot = new Map();
   const photosByVisit = new Map();
   const photosByCity = new Map();
+
   rawPhotos.forEach((p) => {
     if (!p?.url) return;
     const item = {
       photo_id: p.photo_id || '',
+      spot_id: p.spot_id || '',
+      visit_id: p.visit_id || '',
+      city_id: p.city_id || '',
       url: p.url,
       caption: p.caption || '',
       taken_at: p.taken_at || ''
     };
+    if (p.spot_id) {
+      const list = photosBySpot.get(String(p.spot_id)) || [];
+      list.push(item);
+      photosBySpot.set(String(p.spot_id), list);
+    }
     if (p.visit_id) {
       const list = photosByVisit.get(String(p.visit_id)) || [];
       list.push(item);
@@ -58,15 +69,45 @@ function normalizeSheetPayload(payload) {
     }
   });
 
+  const spotsByVisit = new Map();
+  const spotsByCity = new Map();
+
+  rawSpots.forEach((s) => {
+    if (!s?.name) return;
+    const spotId = String(s.spot_id || '');
+    const item = {
+      spot_id: spotId,
+      visit_id: s.visit_id || '',
+      city_id: s.city_id || '',
+      type: s.type || 'landmark',
+      name: s.name,
+      memo: s.memo || '',
+      photos: spotId ? photosBySpot.get(spotId) || [] : []
+    };
+    if (s.visit_id) {
+      const list = spotsByVisit.get(String(s.visit_id)) || [];
+      list.push(item);
+      spotsByVisit.set(String(s.visit_id), list);
+    }
+    if (s.city_id) {
+      const list = spotsByCity.get(String(s.city_id)) || [];
+      list.push(item);
+      spotsByCity.set(String(s.city_id), list);
+    }
+  });
+
   const visitsByCity = new Map();
   rawVisits.forEach((v) => {
     const key = String(v?.city_id || '');
     if (!key) return;
-    const vPhotos = v.visit_id ? photosByVisit.get(String(v.visit_id)) || [] : [];
+    const visitKey = String(v.visit_id || '');
+    const vPhotos = visitKey ? photosByVisit.get(visitKey) || [] : [];
+    const vSpots = visitKey ? spotsByVisit.get(visitKey) || [] : [];
     const list = visitsByCity.get(key) || [];
     list.push({
       ...v,
-      photos: vPhotos
+      photos: vPhotos,
+      spots: vSpots
     });
     visitsByCity.set(key, list);
   });
@@ -79,10 +120,23 @@ function normalizeSheetPayload(payload) {
       ...visits.flatMap((v) => v.photos || [])
     ].filter((p, idx, arr) => arr.findIndex((x) => x.url === p.url) === idx);
 
+    const citySpots = [
+      ...(spotsByCity.get(cityKey) || []),
+      ...visits.flatMap((v) => v.spots || [])
+    ].filter(
+      (s, idx, arr) =>
+        (s.spot_id && arr.findIndex((x) => x.spot_id === s.spot_id) === idx) ||
+        (!s.spot_id && arr.findIndex((x) => x.name === s.name && x.visit_id === s.visit_id) === idx)
+    );
+
     const latestVisit = visits[visits.length - 1];
     const visitDates = visits.length
       ? visits
-          .map((v) => (v.visit_end && v.visit_end !== v.visit_start ? `${v.visit_start}〜${v.visit_end}` : v.visit_start))
+          .map((v) =>
+            v.visit_end && v.visit_end !== v.visit_start
+              ? `${v.visit_start}〜${v.visit_end}`
+              : v.visit_start
+          )
           .filter(Boolean)
           .join(', ')
       : c.visit_dates || '';
@@ -98,7 +152,7 @@ function normalizeSheetPayload(payload) {
       highlights: latestVisit?.highlights ?? c.highlights ?? '',
       summary: latestVisit?.summary ?? c.summary ?? '',
       photos: cityPhotos,
-      spots: Array.isArray(c.spots) ? c.spots : []
+      spots: citySpots
     };
   });
 
