@@ -33,7 +33,7 @@
                 <div class="form-group full">
                     <label for="geocode_query">都市名・島名から自動取得</label>
                     <div style="display: flex; gap: 8px;">
-                        <input id="geocode_query" placeholder="Zurich / チェンマイ / モン・サン・ミシェル" style="flex: 1;" />
+                        <input id="geocode_query" style="flex: 1;" />
                         <button type="button" id="btn-geocode" class="btn-ghost">検索</button>
                     </div>
                     <div id="geocode-candidates" class="tag-list" style="margin-top: 8px;"></div>
@@ -120,17 +120,13 @@
                     <input id="visit_end" name="visit_end" type="hidden" required />
                 </div>
 
-                <div class="form-group">
+                <div class="form-group full">
                     <label for="companions">同行者</label>
                     <input id="companions" name="companions" />
                 </div>
-                <div class="form-group">
-                    <label for="highlights">ハイライト（カンマ区切り可）</label>
-                    <input id="highlights" name="highlights" />
-                </div>
 
                 <div class="form-group full">
-                    <label>世界遺産・スポット（複数追加OK）</label>
+                    <label>スポット（複数追加OK）</label>
                     <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
                         <select id="spot_type" style="min-width: 160px;">
                             <option value="world_heritage">世界遺産</option>
@@ -139,7 +135,7 @@
                             <option value="cafe">カフェ</option>
                             <option value="goods">雑貨</option>
                         </select>
-                        <input id="spot_name" placeholder="名称（例: チューリッヒ旧市街）" style="flex: 1; min-width: 200px;" />
+                        <input id="spot_name" style="flex: 1; min-width: 200px;" />
                         <button type="button" id="btn-spot-lookup" class="btn-ghost">候補検索</button>
                         <button type="button" id="btn-add-spot" class="btn-ghost">＋ 追加</button>
                     </div>
@@ -148,17 +144,12 @@
                 </div>
 
                 <div class="form-group full">
-                    <label for="summary">都市メモ・感想</label>
+                    <label for="summary">都市メモ</label>
                     <textarea id="summary" name="summary"></textarea>
                 </div>
 
                 <div class="form-group full">
-                    <label for="country_memo">国のまとめメモ</label>
-                    <textarea id="country_memo" name="country_memo"></textarea>
-                </div>
-
-                <div class="form-group full">
-                    <label for="photos">写真（自動リサイズ：長辺1600px・WebP 82%）</label>
+                    <label for="photos">写真</label>
                     <input id="photos" name="photos" type="file" accept="image/*" multiple />
                     <div id="photo-preview-list" class="photo-preview-list"></div>
                 </div>
@@ -166,7 +157,7 @@
 
             <div class="form-actions">
                 <a href="../index.html" class="btn-ghost">キャンセル</a>
-                <button type="submit" class="btn-primary">この1回分を保存</button>
+                <button type="submit" class="btn-primary">保存する</button>
             </div>
             <p id="status-msg" class="status-msg"></p>
         </form>

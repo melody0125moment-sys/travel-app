@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'voyage_log_custom_data_v1';
+const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHufSS9aSC2xMsTLgU7mEWBjZ5C-t47BLu_3m6DOl3GBY-uVyLQ18vE4WGyA/exec';
 
 const REGION_BY_COUNTRY = {
   JP: 'EAST ASIA',
@@ -24,17 +25,18 @@ const REGION_BY_COUNTRY = {
   NZ: 'OCEANIA'
 };
 
-const PLACE_ALIASES = {
-  カモテス: ['Camotes Islands', 'Camotes, Philippines'],
-  セブ: ['Cebu, Philippines'],
-  チェンマイ: ['Chiang Mai, Thailand'],
-  チェンライ: ['Chiang Rai, Thailand'],
-  バンコク: ['Bangkok, Thailand']
+const SPOT_TYPE_LABELS = {
+  world_heritage: '世界遺産',
+  landmark: '観光スポット',
+  restaurant: 'レストラン',
+  cafe: 'カフェ',
+  goods: '雑貨'
 };
 
 const state = {
   spots: [],
-  photos: []
+  photos: [],
+  companions: []
 };
 
 const form = document.getElementById('record-form');
@@ -68,6 +70,10 @@ function loadStorage() {
 
 function saveStorage(data) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
+
+function getSpotTypeLabel(spot) {
+  return spot.type_label || SPOT_TYPE_LABELS[spot.type] || spot.type;
 }
 
 // 年月日セレクト初期化
@@ -108,7 +114,80 @@ function initDateSelects() {
   });
 }
 
-// 島・都市・世界遺産対応のジオコーディング
+// 同行者（1人ずつ追加できるUI）
+function initCompanionsUI() {
+  const input = document.getElementById('companions');
+  if (!input) return;
+
+  const parent = input.parentElement;
+  if (!parent) return;
+
+  const row = document.createElement('div');
+  row.className = 'companion-input-row';
+
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'btn-ghost companion-add-btn';
+  addBtn.textContent = '+ 追加';
+
+  const chips = document.createElement('div');
+  chips.id = 'companion-chip-list';
+  chips.className = 'companion-chip-list';
+
+  const renderChips = () => {
+    chips.innerHTML = '';
+    state.companions.forEach((name, idx) => {
+      const chip = document.createElement('span');
+      chip.className = 'companion-chip';
+
+      const text = document.createElement('span');
+      text.textContent = name;
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'chip-remove-btn';
+      del.setAttribute('aria-label', `${name}を削除`);
+      del.textContent = '×';
+      del.onclick = () => {
+        state.companions.splice(idx, 1);
+        renderChips();
+      };
+
+      chip.appendChild(text);
+      chip.appendChild(del);
+      chips.appendChild(chip);
+    });
+  };
+
+  const addCurrent = () => {
+    const raw = input.value.trim();
+    if (!raw) return;
+    raw
+      .split(/[\/／・,、|]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((name) => {
+        if (!state.companions.includes(name)) state.companions.push(name);
+      });
+    input.value = '';
+    renderChips();
+  };
+
+  addBtn.addEventListener('click', addCurrent);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addCurrent();
+    }
+  });
+
+  parent.insertBefore(row, input);
+  row.appendChild(input);
+  row.appendChild(addBtn);
+  parent.appendChild(chips);
+}
+
+// ジオコーディング
 function classifyPlaceType(item) {
   const cls = item.class || '';
   const type = item.type || '';
@@ -154,28 +233,14 @@ async function fetchPhoton(query) {
 
 async function searchPlaces(rawQuery) {
   const q = rawQuery.trim();
-  const candidates = [q];
-  if (PLACE_ALIASES[q]?.[0]) candidates.push(PLACE_ALIASES[q][0]);
-
-  let lastError = null;
-  for (const query of candidates) {
-    try {
-      const items = await fetchNominatim(query);
-      if (items.length) return items;
-    } catch (err) {
-      lastError = err;
-    }
-  }
-
+  if (!q) return [];
   try {
-    const fallbackItems = await fetchPhoton(candidates[candidates.length - 1]);
-    if (fallbackItems.length) return fallbackItems;
+    const items = await fetchNominatim(q);
+    if (items.length) return items;
   } catch (err) {
-    lastError = err;
+    console.warn('Nominatim fallback:', err);
   }
-
-  if (lastError) throw lastError;
-  return [];
+  return fetchPhoton(q);
 }
 
 function applyCandidateToForm(item) {
@@ -226,7 +291,7 @@ function renderGeocodeCandidates(items) {
     btn.textContent = `[${badgeText[kind]}] ${shortLabel}`;
     btn.onclick = () => {
       applyCandidateToForm(item);
-      setStatus(`「${item.name || shortLabel}」を反映しました（種別: ${badgeText[kind]}）`);
+      setStatus(`「${item.name || shortLabel}」を反映したよ`);
     };
     wrap.appendChild(btn);
   });
@@ -235,112 +300,315 @@ function renderGeocodeCandidates(items) {
 document.getElementById('btn-geocode')?.addEventListener('click', async () => {
   const q = document.getElementById('geocode_query')?.value.trim();
   if (!q) {
-    setStatus('検索ワードを入力してください', true);
+    setStatus('検索ワードを入れてね', true);
     return;
   }
   setStatus(`「${q}」を検索中...`);
   try {
     const items = await searchPlaces(q);
     renderGeocodeCandidates(items);
-    setStatus(items.length ? `${items.length}件の候補を表示しました` : `「${q}」の候補は0件でした`);
+    setStatus(items.length ? `${items.length}件出たよ` : '候補は0件だった');
   } catch (err) {
     console.error('geocode error:', err);
-    setStatus(`検索エラー: ${err.name} / ${err.message}`, true);
+    setStatus(`検索エラー: ${err.message}`, true);
   }
 });
 
-// スポット追加
-function renderSpots() {
-  const ul = document.getElementById('spot-list');
-  if (!ul) return;
-  ul.innerHTML = '';
-  state.spots.forEach((s, idx) => {
-    const li = document.createElement('li');
-    li.className = 'tag-item';
-    li.textContent = `[${s.type}] ${s.name} `;
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.textContent = '×';
-    del.onclick = () => {
-      state.spots.splice(idx, 1);
-      renderSpots();
-    };
-    li.appendChild(del);
-    ul.appendChild(li);
+// スポット候補検索
+function initSpotSearchUI() {
+  const spotNameInput = document.getElementById('spot_name');
+  const searchBtn = document.getElementById('btn-spot-lookup');
+  const candBox = document.getElementById('spot-candidates');
+  if (!spotNameInput || !searchBtn || !candBox) return;
+
+  searchBtn.addEventListener('click', async () => {
+    const cityName = document.getElementById('city_name')?.value.trim() || '';
+    const raw = spotNameInput.value.trim();
+    const query = raw ? (cityName && !raw.includes(cityName) ? `${raw} ${cityName}` : raw) : cityName;
+    if (!query) {
+      setStatus('スポット名か都市名を入れてから検索してね', true);
+      return;
+    }
+
+    setStatus(`「${query}」を検索中...`);
+    candBox.innerHTML = '';
+
+    try {
+      const items = await searchPlaces(query);
+      if (!items.length) {
+        candBox.innerHTML = '<span class="hint">候補が見つからなかったよ</span>';
+        return;
+      }
+      items.forEach((item) => {
+        const label = item.name || (item.display_name || '').split(',')[0].trim();
+        if (!label) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-ghost';
+        btn.textContent = label;
+        btn.onclick = () => {
+          spotNameInput.value = label;
+          candBox.innerHTML = '';
+          setStatus(`「${label}」をセットしたよ`);
+        };
+        candBox.appendChild(btn);
+      });
+      setStatus(`${items.length}件出たよ`);
+    } catch (err) {
+      console.error('spot geocode error:', err);
+      setStatus(`検索エラー: ${err.message}`, true);
+    }
   });
 }
 
-document.getElementById('btn-add-spot')?.addEventListener('click', () => {
-  const type = document.getElementById('spot_type')?.value || 'landmark';
-  const name = document.getElementById('spot_name')?.value.trim();
-  if (!name) return;
-  state.spots.push({ type, name, photos: [] });
-  document.getElementById('spot_name').value = '';
-  renderSpots();
-});
-
-// 画像リサイズ（長辺1600px・WebP 82%）
-async function compressImage(file) {
-  const bitmap = await createImageBitmap(file);
-  const maxSide = 1600;
-  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-
-  const dataUrl = canvas.toDataURL('image/webp', 0.82);
+// 画像読み込み（縦横比維持で縮小＋圧縮）
+async function readImageFile(file, spotId = '') {
   let gps = null;
   if (window.exifr?.gps) {
     try {
       gps = await window.exifr.gps(file);
     } catch (_) {}
   }
-  return {
-    url: dataUrl,
-    caption: file.name.replace(/\.[^.]+$/, ''),
-    gps
-  };
+
+  const caption = file.name.replace(/\.[^.]+$/, '');
+  const bitmap = await createImageBitmap(file);
+  const maxSide = 1280;
+  const longest = Math.max(bitmap.width, bitmap.height);
+  const scale = longest > maxSide ? maxSide / longest : 1;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+  const quality = longest > 1600 ? 0.78 : 0.85;
+  const dataUrl = canvas.toDataURL('image/webp', quality);
+
+  return { url: dataUrl, caption, spot_id: spotId, gps };
 }
 
-function renderPhotoPreviews() {
-  const wrap = document.getElementById('photo-preview-list');
-  if (!wrap) return;
-  wrap.innerHTML = '';
-  state.photos.forEach((p, idx) => {
-    const card = document.createElement('div');
-    card.className = 'photo-preview-card';
-    card.innerHTML = `<img src="${p.url}" alt="${p.caption}" /><span>${p.caption}</span>`;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = '削除';
-    btn.onclick = () => {
-      state.photos.splice(idx, 1);
-      renderPhotoPreviews();
-    };
-    card.appendChild(btn);
-    wrap.appendChild(card);
-  });
-}
-
-document.getElementById('photos')?.addEventListener('change', async (e) => {
-  const files = Array.from(e.target.files || []);
+async function appendFilesToState(files, spotId = '') {
   if (!files.length) return;
-  setStatus('画像を圧縮・GPS確認中...');
+  setStatus('読み込み中...');
   for (const file of files) {
-    const item = await compressImage(file);
+    const item = await readImageFile(file, spotId);
     state.photos.push(item);
     if (item.gps?.latitude && item.gps?.longitude && !document.getElementById('lat').value) {
       document.getElementById('lat').value = item.gps.latitude.toFixed(6);
       document.getElementById('lng').value = item.gps.longitude.toFixed(6);
     }
   }
+  renderSpots();
   renderPhotoPreviews();
-  setStatus(`${state.photos.length}枚の写真を準備しました`);
+  setStatus(`${files.length}枚追加したよ`);
+}
+
+function renderSpots() {
+  const ul = document.getElementById('spot-list');
+  if (!ul) return;
+  ul.innerHTML = '';
+
+  state.spots.forEach((s, idx) => {
+    const linked = state.photos
+      .map((p, photoIdx) => ({ photo: p, photoIdx }))
+      .filter(({ photo }) => photo.spot_id === s.spot_id);
+
+    const card = document.createElement('li');
+    card.className = 'spot-entry-card';
+
+    const head = document.createElement('div');
+    head.className = 'spot-entry-head';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'spot-title-wrap';
+
+    const badge = document.createElement('span');
+    badge.className = 'spot-type-badge';
+    badge.textContent = getSpotTypeLabel(s);
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'spot-name-text';
+    nameEl.textContent = `${s.name}（${linked.length}枚）`;
+
+    titleWrap.appendChild(badge);
+    titleWrap.appendChild(nameEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'spot-actions';
+
+    const addPhotoBtn = document.createElement('button');
+    addPhotoBtn.type = 'button';
+    addPhotoBtn.className = 'btn-mini';
+    addPhotoBtn.textContent = '+ 写真を追加';
+    addPhotoBtn.onclick = () => {
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = 'image/*';
+      picker.multiple = true;
+      picker.onchange = (e) => appendFilesToState(Array.from(e.target.files || []), s.spot_id);
+      picker.click();
+    };
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'btn-mini is-danger';
+    del.textContent = '削除';
+    del.onclick = () => {
+      const removedId = state.spots[idx]?.spot_id;
+      state.spots.splice(idx, 1);
+      if (removedId) {
+        state.photos.forEach((p) => {
+          if (p.spot_id === removedId) p.spot_id = '';
+        });
+      }
+      renderSpots();
+      renderPhotoPreviews();
+    };
+
+    actions.appendChild(addPhotoBtn);
+    actions.appendChild(del);
+    head.appendChild(titleWrap);
+    head.appendChild(actions);
+    card.appendChild(head);
+
+    const memoLabel = document.createElement('label');
+    memoLabel.className = 'spot-memo-label';
+    memoLabel.textContent = '訪問メモ';
+
+    const memoInput = document.createElement('input');
+    memoInput.type = 'text';
+    memoInput.className = 'spot-memo-input';
+    memoInput.value = s.memo || '';
+    memoInput.setAttribute('aria-label', `${s.name}の訪問メモ`);
+    memoInput.oninput = () => {
+      state.spots[idx].memo = memoInput.value;
+    };
+    card.appendChild(memoLabel);
+    card.appendChild(memoInput);
+
+    if (linked.length) {
+      const miniGrid = document.createElement('div');
+      miniGrid.className = 'spot-photos-mini';
+      linked.forEach(({ photo, photoIdx }) => {
+        const thumb = document.createElement('div');
+        thumb.className = 'spot-photo-thumb';
+
+        const img = document.createElement('img');
+        img.src = photo.url;
+        img.alt = photo.caption;
+
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'photo-remove-btn';
+        rm.textContent = '×';
+        rm.onclick = () => {
+          state.photos[photoIdx].spot_id = '';
+          renderSpots();
+          renderPhotoPreviews();
+        };
+
+        thumb.appendChild(img);
+        thumb.appendChild(rm);
+        miniGrid.appendChild(thumb);
+      });
+      card.appendChild(miniGrid);
+    }
+
+    ul.appendChild(card);
+  });
+}
+
+document.getElementById('btn-add-spot')?.addEventListener('click', () => {
+  const selectEl = document.getElementById('spot_type');
+  const type = selectEl?.value || 'landmark';
+  const typeLabel = selectEl?.selectedOptions?.[0]?.textContent?.trim() || type;
+  const name = document.getElementById('spot_name')?.value.trim();
+  if (!name) return;
+
+  state.spots.push({
+    spot_id: `spot_${Date.now()}_${state.spots.length}`,
+    type,
+    type_label: typeLabel,
+    name,
+    memo: '',
+    photos: []
+  });
+  document.getElementById('spot_name').value = '';
+  renderSpots();
+  renderPhotoPreviews();
 });
 
-form?.addEventListener('submit', (e) => {
+// 都市直下（spot_id === ''）のみ表示
+function renderPhotoPreviews() {
+  const wrap = document.getElementById('photo-preview-list');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  wrap.className = 'photo-preview-grid photo-preview-grid--compact';
+
+  const unlinked = state.photos
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ p }) => !p.spot_id);
+
+  unlinked.forEach(({ p, idx }) => {
+    const card = document.createElement('div');
+    card.className = 'photo-preview-card photo-preview-card--compact';
+
+    const img = document.createElement('img');
+    img.src = p.url;
+    img.alt = p.caption;
+    img.className = 'photo-preview-img photo-preview-img--compact';
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'photo-remove-btn photo-remove-btn--compact';
+    del.setAttribute('aria-label', `${p.caption}を削除`);
+    del.textContent = '×';
+    del.onclick = () => {
+      state.photos.splice(idx, 1);
+      renderSpots();
+      renderPhotoPreviews();
+    };
+
+    const meta = document.createElement('div');
+    meta.className = 'photo-preview-meta';
+    meta.textContent = p.caption;
+
+    const select = document.createElement('select');
+    select.className = 'photo-spot-select';
+
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = '都市直下（未選択）';
+    select.appendChild(noneOpt);
+
+    state.spots.forEach((s) => {
+      const opt = document.createElement('option');
+      opt.value = s.spot_id;
+      opt.textContent = s.name;
+      select.appendChild(opt);
+    });
+
+    select.onchange = () => {
+      state.photos[idx].spot_id = select.value;
+      renderSpots();
+      renderPhotoPreviews();
+    };
+
+    card.appendChild(img);
+    card.appendChild(del);
+    card.appendChild(meta);
+    card.appendChild(select);
+    wrap.appendChild(card);
+  });
+}
+
+document.getElementById('photos')?.addEventListener('change', async (e) => {
+  await appendFilesToState(Array.from(e.target.files || []), '');
+  e.target.value = '';
+});
+
+form?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const fd = new FormData(form);
   const countryCode = (fd.get('country_code') || 'PH').toUpperCase();
@@ -354,16 +622,22 @@ form?.addEventListener('submit', (e) => {
   const visitEnd = String(fd.get('visit_end') || '');
   const placeType = form.dataset.placeType || 'city';
 
+  const typedCompanions = String(fd.get('companions') || '')
+    .split(/[\/／・,、|]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const companionsList = Array.from(new Set([...state.companions, ...typedCompanions]));
+  const companionsText = companionsList.join(' / ');
+
   const current = loadStorage();
 
   const countryIdx = current.countries.findIndex((c) => c.country_code === countryCode);
-  const countryMemo = String(fd.get('country_memo') || '').trim();
   const countryEntry = {
     country_code: countryCode,
     country_name: countryName || countryCode,
     country_name_en: countryNameEn,
     region: fd.get('region') || REGION_BY_COUNTRY[countryCode] || 'WORLD',
-    memo: countryMemo || (countryIdx >= 0 ? current.countries[countryIdx].memo : ''),
+    memo: countryIdx >= 0 ? current.countries[countryIdx].memo : '',
     visits: [
       ...(countryIdx >= 0 && Array.isArray(current.countries[countryIdx].visits)
         ? current.countries[countryIdx].visits
@@ -374,8 +648,9 @@ form?.addEventListener('submit', (e) => {
   if (countryIdx >= 0) current.countries[countryIdx] = { ...current.countries[countryIdx], ...countryEntry };
   else current.countries.push(countryEntry);
 
+  const cityId = `${countryCode}_${cityNameEn || cityName}`.toLowerCase().replace(/\s+/g, '_');
   const cityEntry = {
-    city_id: `${countryCode}_${cityNameEn || cityName}`.toLowerCase().replace(/\s+/g, '_'),
+    city_id: cityId,
     country_code: countryCode,
     place_type: placeType,
     city_name: cityName,
@@ -384,11 +659,15 @@ form?.addEventListener('submit', (e) => {
     lng,
     visit_count: 1,
     visit_dates: visitStart && visitEnd ? `${visitStart}〜${visitEnd}` : visitStart || visitEnd || '-',
-    companions: String(fd.get('companions') || '').trim(),
-    highlights: String(fd.get('highlights') || '').trim(),
+    companions: companionsText,
+    highlights: '',
     summary: String(fd.get('summary') || '').trim(),
-    spots: state.spots.slice(),
-    photos: state.photos.map(({ url, caption }) => ({ url, caption }))
+    spots: state.spots.map((s) => ({ ...s, memo: s.memo || '' })),
+    photos: state.photos.map(({ url, caption, spot_id }) => ({
+      url,
+      caption,
+      spot_id: spot_id || ''
+    }))
   };
 
   const key = getCityDedupKey(cityEntry);
@@ -407,10 +686,65 @@ form?.addEventListener('submit', (e) => {
   }
 
   saveStorage(current);
-  setStatus(`「${cityName}」を保存しました！地球儀へ戻ります...`);
+
+  if (GAS_API_URL) {
+    try {
+      const visitId = `v_${Date.now()}`;
+      const sheetPhotos = state.photos
+        .filter((p) => p.url && !p.url.startsWith('data:'))
+        .map((p, i) => ({
+          photo_id: `p_${Date.now()}_${i}`,
+          spot_id: p.spot_id || '',
+          url: p.url,
+          caption: p.caption || '',
+          taken_at: visitStart || ''
+        }));
+
+      await fetch(GAS_API_URL, {
+        method: 'POST',
+        mode: 'no-cors',
+        body: JSON.stringify({
+          country: {
+            country_code: countryCode,
+            country_name: countryName || countryCode,
+            country_name_en: countryNameEn,
+            region: countryEntry.region,
+            memo: '',
+            lat: '',
+            lng: ''
+          },
+          city: {
+            city_id: cityId,
+            country_code: countryCode,
+            city_name: cityName,
+            city_name_en: cityNameEn || cityName,
+            lat,
+            lng,
+            place_type: placeType
+          },
+          visit: {
+            visit_id: visitId,
+            visit_start: visitStart,
+            visit_end: visitEnd,
+            companions: companionsText,
+            highlights: '',
+            summary: cityEntry.summary
+          },
+          spots: cityEntry.spots,
+          photos: sheetPhotos
+        })
+      });
+    } catch (err) {
+      console.warn('GAS送信スキップ/失敗:', err);
+    }
+  }
+
+  setStatus(`「${cityName}」を保存したよ。地球儀に戻るね...`);
   window.setTimeout(() => {
     window.location.href = '../index.html';
   }, 450);
 });
 
 initDateSelects();
+initCompanionsUI();
+initSpotSearchUI();
