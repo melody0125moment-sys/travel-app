@@ -68,8 +68,46 @@ function loadStorage() {
   }
 }
 
+function stripInlineImages(data) {
+  const copy = JSON.parse(JSON.stringify(data || { countries: [], cities: [] }));
+  const cleanPhotos = (list) => {
+    if (!Array.isArray(list)) return [];
+    return list.map((p) => {
+      if (!p || typeof p !== 'object') return p;
+      const isDataUrl = typeof p.url === 'string' && p.url.startsWith('data:');
+      return { ...p, url: isDataUrl ? '' : p.url };
+    });
+  };
+
+  if (Array.isArray(copy.photos)) copy.photos = cleanPhotos(copy.photos);
+  if (Array.isArray(copy.cities)) {
+    copy.cities = copy.cities.map((c) => ({
+      ...c,
+      photos: cleanPhotos(c.photos),
+      spots: Array.isArray(c.spots)
+        ? c.spots.map((s) => ({ ...s, photos: cleanPhotos(s.photos) }))
+        : [],
+      visits: Array.isArray(c.visits)
+        ? c.visits.map((v) => ({
+            ...v,
+            photos: cleanPhotos(v.photos),
+            spots: Array.isArray(v.spots)
+              ? v.spots.map((s) => ({ ...s, photos: cleanPhotos(s.photos) }))
+              : []
+          }))
+        : []
+    }));
+  }
+  return copy;
+}
+
 function saveStorage(data) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  try {
+    const lightweight = stripInlineImages(data);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(lightweight));
+  } catch (err) {
+    console.warn('localStorage保存をスキップしました:', err);
+  }
 }
 
 function getSpotTypeLabel(spot) {
@@ -372,7 +410,7 @@ async function readImageFile(file, spotId = '') {
 
   const caption = file.name.replace(/\.[^.]+$/, '');
   const bitmap = await createImageBitmap(file);
-  const maxSide = 1280;
+  const maxSide = 960;
   const longest = Math.max(bitmap.width, bitmap.height);
   const scale = longest > maxSide ? maxSide / longest : 1;
 
@@ -382,8 +420,7 @@ async function readImageFile(file, spotId = '') {
   const ctx = canvas.getContext('2d');
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 
-  const quality = longest > 1600 ? 0.78 : 0.85;
-  const dataUrl = canvas.toDataURL('image/webp', quality);
+  const dataUrl = canvas.toDataURL('image/webp', 0.72);
 
   return { url: dataUrl, caption, spot_id: spotId, gps };
 }
@@ -429,7 +466,7 @@ function renderSpots() {
 
     const nameEl = document.createElement('span');
     nameEl.className = 'spot-name-text';
-    nameEl.textContent = `${s.name}（${linked.length}枚）`;
+    nameEl.textContent = s.name;
 
     titleWrap.appendChild(badge);
     titleWrap.appendChild(nameEl);
@@ -539,7 +576,7 @@ document.getElementById('btn-add-spot')?.addEventListener('click', () => {
   renderPhotoPreviews();
 });
 
-// 都市直下（spot_id === ''）のみ表示
+// 都市直下（spot_id === ''）のみ表示（ファイル名・セレクトは非表示）
 function renderPhotoPreviews() {
   const wrap = document.getElementById('photo-preview-list');
   if (!wrap) return;
@@ -570,35 +607,8 @@ function renderPhotoPreviews() {
       renderPhotoPreviews();
     };
 
-    const meta = document.createElement('div');
-    meta.className = 'photo-preview-meta';
-    meta.textContent = p.caption;
-
-    const select = document.createElement('select');
-    select.className = 'photo-spot-select';
-
-    const noneOpt = document.createElement('option');
-    noneOpt.value = '';
-    noneOpt.textContent = '都市直下（未選択）';
-    select.appendChild(noneOpt);
-
-    state.spots.forEach((s) => {
-      const opt = document.createElement('option');
-      opt.value = s.spot_id;
-      opt.textContent = s.name;
-      select.appendChild(opt);
-    });
-
-    select.onchange = () => {
-      state.photos[idx].spot_id = select.value;
-      renderSpots();
-      renderPhotoPreviews();
-    };
-
     card.appendChild(img);
     card.appendChild(del);
-    card.appendChild(meta);
-    card.appendChild(select);
     wrap.appendChild(card);
   });
 }
@@ -610,6 +620,13 @@ document.getElementById('photos')?.addEventListener('change', async (e) => {
 
 form?.addEventListener('submit', async (e) => {
   e.preventDefault();
+  const submitBtn = form.querySelector('button[type="submit"]');
+  const originalBtnText = submitBtn?.textContent || '保存する';
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = '保存中...';
+  }
+
   const fd = new FormData(form);
   const countryCode = (fd.get('country_code') || 'PH').toUpperCase();
   const countryName = String(fd.get('country_name') || '').trim();
@@ -689,9 +706,10 @@ form?.addEventListener('submit', async (e) => {
 
   if (GAS_API_URL) {
     try {
+      setStatus(`「${cityName}」をGoogle Driveとシートへ保存中...`);
       const visitId = `v_${Date.now()}`;
       const sheetPhotos = state.photos
-        .filter((p) => p.url && !p.url.startsWith('data:'))
+        .filter((p) => p.url)
         .map((p, i) => ({
           photo_id: `p_${Date.now()}_${i}`,
           spot_id: p.spot_id || '',
@@ -699,6 +717,8 @@ form?.addEventListener('submit', async (e) => {
           caption: p.caption || '',
           taken_at: visitStart || ''
         }));
+
+      console.log('POST photos count:', sheetPhotos.length, sheetPhotos.map((p) => ({ spot_id: p.spot_id, len: p.url.length })));
 
       await fetch(GAS_API_URL, {
         method: 'POST',
@@ -736,6 +756,10 @@ form?.addEventListener('submit', async (e) => {
       });
     } catch (err) {
       console.warn('GAS送信スキップ/失敗:', err);
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalBtnText;
+      }
     }
   }
 

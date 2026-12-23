@@ -113,13 +113,21 @@ function normalizeSheetPayload(payload) {
     visitsByCity.set(key, list);
   });
 
+  const linkedPhotoUrls = new Set(
+    rawPhotos
+      .filter((p) => p?.spot_id)
+      .map((p) => p.url)
+  );
+
   const cities = rawCities.map((c) => {
     const cityKey = String(c.city_id || '');
     const visits = sortVisitsChronologically(visitsByCity.get(cityKey) || []);
     const cityPhotos = [
       ...(photosByCity.get(cityKey) || []),
       ...visits.flatMap((v) => v.photos || [])
-    ].filter((p, idx, arr) => arr.findIndex((x) => x.url === p.url) === idx);
+    ]
+      .filter((p) => !p.spot_id && !linkedPhotoUrls.has(p.url))
+      .filter((p, idx, arr) => arr.findIndex((x) => x.url === p.url) === idx);
 
     const citySpots = [
       ...(spotsByCity.get(cityKey) || []),
@@ -228,6 +236,17 @@ export function mergeSavedData(baseData) {
       );
       const mergedSpots = [...(prev.spots || []), ...(c.spots || [])];
 
+      const linkedUrls = new Set([
+        ...mergedSpots.flatMap((s) => (s.photos || []).map((p) => p.url)),
+        ...mergedVisits.flatMap((v) => [
+          ...(v.photos || []).filter((p) => p.spot_id).map((p) => p.url),
+          ...(v.spots || []).flatMap((s) => (s.photos || []).map((p) => p.url))
+        ])
+      ]);
+      const unlinkedPhotos = mergedPhotos.filter(
+        (p) => !p.spot_id && !linkedUrls.has(p.url)
+      );
+
       cityMap.set(key, {
         ...prev,
         ...c,
@@ -236,7 +255,7 @@ export function mergeSavedData(baseData) {
           mergedVisits.length > 0
             ? mergedVisits.length
             : Math.max(prev.visit_count || 0, c.visit_count || 0),
-        photos: mergedPhotos,
+        photos: unlinkedPhotos,
         spots: mergedSpots
       });
     };

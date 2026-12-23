@@ -121,15 +121,11 @@ function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 72, minWidth 
   return grid;
 }
 
-function renderPhotos(photos) {
+function renderPhotos(_photos) {
   const grid = document.getElementById('city-photos');
   if (!grid) return;
   grid.innerHTML = '';
-
-  if (!(photos || []).length) return;
-  const compact = createCompactPhotoGrid(photos, '', 92, 120);
-  grid.replaceWith(compact);
-  compact.id = 'city-photos';
+  grid.style.display = 'none';
 }
 
 function renderSpots(spots) {
@@ -348,11 +344,16 @@ function renderVisitTimeline(city, visits) {
       body.appendChild(groupsWrap);
     }
 
-    // スポット未紐づけの回写真があれば下にまとめて表示
+   // スポット未紐づけの回写真があれば下にまとめて表示
     const unlinkedPhotos = vPhotos.filter((p) => !p.spot_id);
     if (unlinkedPhotos.length) {
+      const label = document.createElement('div');
+      label.className = 'section-title city-unlinked-photos-title';
+      label.textContent = 'CITY PHOTOS';
+      body.appendChild(label);
+
       const grid = createCompactPhotoGrid(unlinkedPhotos, city.city_name, 72, 96);
-      grid.style.marginTop = '10px';
+      grid.style.marginTop = '8px';
       body.appendChild(grid);
     }
 

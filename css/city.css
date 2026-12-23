@@ -93,6 +93,20 @@
 
 .city-detail-page .section-title {
   margin-top: 24px;
+  margin-bottom: 10px;
+  letter-spacing: 0.08em;
+}
+
+.city-detail-page .city-unlinked-photos-title {
+  margin-top: 20px;
+  margin-bottom: 10px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted, #94a3b8);
 }
 
 .city-detail-page .panel-spot-block {
