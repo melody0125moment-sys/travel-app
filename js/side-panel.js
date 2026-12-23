@@ -242,14 +242,35 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     if (!row || !help || !pop) return;
     const rowRect = row.getBoundingClientRect();
     const helpRect = help.getBoundingClientRect();
-    const left = Math.max(0, helpRect.right - rowRect.left + 10);
-    const top = helpRect.top - rowRect.top + helpRect.height / 2;
 
-    pop.style.left = `${left}px`;
+    pop.style.left = '0';
     pop.style.right = 'auto';
-    pop.style.top = `${top}px`;
-    pop.style.transform = 'translateY(-50%)';
-    pop.style.maxWidth = `${Math.max(160, rowRect.width - left - 4)}px`;
+    pop.style.width = 'max-content';
+    pop.style.maxWidth = `${Math.max(120, rowRect.width)}px`;
+    pop.style.top = 'calc(100% + 8px)';
+    pop.style.transform = 'none';
+
+    const popRect = pop.getBoundingClientRect();
+    const helpCenterX = helpRect.left - rowRect.left + helpRect.width / 2;
+
+    const maxLeft = Math.max(0, rowRect.width - popRect.width);
+    const desiredLeft = helpCenterX - popRect.width / 2;
+    const clampedLeft = Math.max(0, Math.min(maxLeft, desiredLeft));
+    pop.style.left = `${clampedLeft}px`;
+
+    const arrow = document.getElementById('city-visit-popover-arrow');
+    if (arrow) {
+      const updatedPopRect = pop.getBoundingClientRect();
+      const arrowX = helpCenterX - (updatedPopRect.left - rowRect.left);
+      const clampedArrowX = Math.max(12, Math.min(updatedPopRect.width - 12, arrowX));
+      arrow.style.left = `${clampedArrowX}px`;
+      arrow.style.top = '-5px';
+      arrow.style.transform = 'translateX(-50%) rotate(45deg)';
+      arrow.style.borderLeft = '1px solid rgba(148, 163, 184, 0.35)';
+      arrow.style.borderTop = '1px solid rgba(148, 163, 184, 0.35)';
+      arrow.style.borderRight = 'none';
+      arrow.style.borderBottom = 'none';
+    }
   }
 
   function ensureVisitLabel() {
@@ -346,7 +367,7 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       pop.style.left = '0';
       pop.style.right = 'auto';
       pop.style.width = 'max-content';
-      pop.style.maxWidth = '240px';
+      pop.style.maxWidth = '100%';
       pop.style.transform = 'translateY(-50%)';
       pop.style.boxSizing = 'border-box';
       pop.style.zIndex = '30';
