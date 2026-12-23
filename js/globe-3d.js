@@ -281,17 +281,23 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     const expandCities = dist <= CITY_EXPAND_DISTANCE;
 
     countryPinItems.forEach((item) => {
-      const show = !expandCities && item.countryCode !== activeCountryCode;
+      const show = !expandCities && String(item.countryCode || '').toUpperCase() !== activeCountryCode;
       item.dot.visible = show;
       item.ring.visible = show;
     });
 
     cityPinItems.forEach((item) => {
-      const inFocusedCountry = activeCountryCode && item.countryCode === activeCountryCode;
+      const inFocusedCountry =
+        activeCountryCode && String(item.countryCode || '').toUpperCase() === activeCountryCode;
       const show = expandCities || Boolean(inFocusedCountry);
       item.dot.visible = show;
       item.ring.visible = show;
     });
+  }
+
+  function setActiveCountry(countryCode) {
+    activeCountryCode = countryCode ? String(countryCode).toUpperCase() : null;
+    updatePinVisibility();
   }
 
   let cameraAnim = null;
@@ -301,7 +307,7 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
 
   function focusCity(city) {
     if (!city) return;
-    activeCountryCode = city.country_code || null;
+    activeCountryCode = city.country_code ? String(city.country_code).toUpperCase() : null;
     activeCityKey = getCityKey(city);
     updatePinVisibility();
 
@@ -314,9 +320,26 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     };
   }
 
+  function getCountryOverviewCamPos(countryCode, dist = 350) {
+    const code = String(countryCode || '').toUpperCase();
+    const citiesInCountry = cachedCities.filter(
+      (c) => String(c.country_code || '').toUpperCase() === code
+    );
+    if (!citiesInCountry.length) return getJapanOverviewCamPos(dist);
+    const countryMap = new Map(
+      (cachedCountries || [])
+        .filter((c) => c?.country_code)
+        .map((c) => [String(c.country_code).toUpperCase(), c])
+    );
+    const coord = resolveCountryCoord(code, citiesInCountry, countryMap);
+    return latLngToVector3(coord.lat, coord.lng, 1).normalize().multiplyScalar(dist);
+  }
+
   function focusCountry(country) {
-    const code = country?.country_code;
-    const citiesInCountry = cachedCities.filter((c) => c.country_code === code);
+    const code = String(country?.country_code || '').toUpperCase();
+    const citiesInCountry = cachedCities.filter(
+      (c) => String(c.country_code || '').toUpperCase() === code
+    );
     const rep = citiesInCountry[0];
     if (!rep) return;
 
@@ -327,7 +350,7 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     const countryMap = new Map(
       (cachedCountries || [])
         .filter((c) => c?.country_code)
-        .map((c) => [c.country_code, c])
+        .map((c) => [String(c.country_code).toUpperCase(), c])
     );
     const coord = resolveCountryCoord(code, citiesInCountry, countryMap);
     const targetVec = latLngToVector3(coord.lat, coord.lng, 1).normalize();
@@ -354,7 +377,9 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     if (hits.length > 0 && onPinSelect) {
       const hitData = hits[0].object.userData;
       if (hitData?.city) {
-        activeCountryCode = hitData.city.country_code || null;
+        activeCountryCode = hitData.city.country_code
+          ? String(hitData.city.country_code).toUpperCase()
+          : null;
         activeCityKey = hitData.kind === 'city' ? getCityKey(hitData.city) : null;
         updatePinVisibility();
         onPinSelect(hitData.city);
@@ -363,15 +388,15 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
   });
 
   document.getElementById('btn-reset-view')?.addEventListener('click', () => {
-    activeCountryCode = null;
+    const prevCountryCode = activeCountryCode ? String(activeCountryCode).toUpperCase() : null;
     activeCityKey = null;
     updatePinVisibility();
     cameraAnim = {
       startPos: camera.position.clone(),
-      endPos: getJapanOverviewCamPos(350),
+      endPos: prevCountryCode ? getCountryOverviewCamPos(prevCountryCode, 350) : getJapanOverviewCamPos(350),
       progress: 0
     };
-    onResetClick?.();
+    onResetClick?.(prevCountryCode);
   });
 
   function updateCountryLabels() {
@@ -465,5 +490,5 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     } catch (_) {}
   }
 
-  return { renderPins, focusCity, focusCountry, loadEarthAssets };
+  return { renderPins, focusCity, focusCountry, setActiveCountry, loadEarthAssets };
 }

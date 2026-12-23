@@ -6,6 +6,7 @@ import { createPanel } from './side-panel-common.js';
 let travelData = { countries: [], cities: [] };
 let activeCityKey = null;
 let activeExternalCity = null;
+let activeCountryCode = null;
 let panelMode = 'country'; // 'country' | 'city' | 'external'
 let earthAssetsLoaded = false;
 
@@ -19,12 +20,32 @@ const panel = createPanel({
 const globe = createGlobe({
   container: document.getElementById('globe-container'),
   onPinSelect: (city) => selectCity(city, true, true),
-  onResetClick: () => {
+  onResetClick: (prevCountryCode) => {
+    const currentCity =
+      (activeCityKey
+        ? (travelData.cities || []).find((c) => getCityDedupKey(c) === activeCityKey)
+        : null) || activeExternalCity;
+    const nextCountryCode = String(
+      prevCountryCode || activeCountryCode || currentCity?.country_code || ''
+    ).toUpperCase();
+
+    if (nextCountryCode) {
+      activeCountryCode = nextCountryCode;
+      globe.setActiveCountry?.(nextCountryCode);
+    }
     activeCityKey = null;
     activeExternalCity = null;
     panelMode = 'country';
+
+    const countryCity = activeCountryCode
+      ? (travelData.cities || []).find(
+          (c) => String(c.country_code || '').toUpperCase() === activeCountryCode
+        )
+      : null;
     const initialCity =
-      (travelData.cities || []).find((c) => c.country_code === 'JP') || travelData.cities?.[0];
+      countryCity ||
+      (travelData.cities || []).find((c) => c.country_code === 'JP') ||
+      travelData.cities?.[0];
     if (initialCity) panel.render(travelData, initialCity, { highlightCity: false, mode: 'country' });
   }
 });
@@ -32,6 +53,8 @@ const globe = createGlobe({
 function selectCity(city, shouldFocus = true, highlightCity = true) {
   activeExternalCity = null;
   activeCityKey = city ? getCityDedupKey(city) : null;
+  activeCountryCode = city?.country_code ? String(city.country_code).toUpperCase() : null;
+  globe.setActiveCountry?.(activeCountryCode);
   panelMode = highlightCity ? 'city' : 'country';
   if (shouldFocus) globe.focusCity(city);
   panel.render(travelData, city, { highlightCity, mode: panelMode });
@@ -39,6 +62,8 @@ function selectCity(city, shouldFocus = true, highlightCity = true) {
 
 function selectCountry(country) {
   activeExternalCity = null;
+  activeCountryCode = country?.country_code ? String(country.country_code).toUpperCase() : null;
+  globe.setActiveCountry?.(activeCountryCode);
   const citiesInCountry = (travelData.cities || []).filter(
     (city) => city.country_code === country.country_code
   );
@@ -151,6 +176,8 @@ function focusExternalPlace(place) {
 
   activeCityKey = null;
   activeExternalCity = isCountry ? null : virtualCity;
+  activeCountryCode = place.country_code ? String(place.country_code).toUpperCase() : null;
+  globe.setActiveCountry?.(activeCountryCode);
   panelMode = isCountry ? 'country' : 'external';
   globe.focusCity(virtualCity);
 
@@ -443,6 +470,8 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
     if (nowVisited) {
       activeExternalCity = null;
       activeCityKey = extKey;
+      activeCountryCode = nowVisited.country_code ? String(nowVisited.country_code).toUpperCase() : null;
+      globe.setActiveCountry?.(activeCountryCode);
       panelMode = 'city';
       panel.render(travelData, nowVisited, { highlightCity: true, mode: 'city' });
     } else if (!isBackground) {
@@ -461,10 +490,19 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
     : null;
   const initialCity =
     matchedCity ||
+    (activeCountryCode
+      ? (travelData.cities || []).find(
+          (c) => String(c.country_code || '').toUpperCase() === activeCountryCode
+        )
+      : null) ||
     (travelData.cities || []).find((c) => c.country_code === 'JP') ||
     travelData.cities?.[0];
 
   if (initialCity) {
+    activeCountryCode = initialCity.country_code
+      ? String(initialCity.country_code).toUpperCase()
+      : activeCountryCode;
+    globe.setActiveCountry?.(activeCountryCode);
     const shouldHighlight = panelMode === 'city' && Boolean(matchedCity);
     panel.render(travelData, initialCity, {
       highlightCity: shouldHighlight,
