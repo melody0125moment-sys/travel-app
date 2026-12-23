@@ -150,17 +150,33 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
 
   function buildAddPlaceUrl(city, country) {
     const params = new URLSearchParams();
-    if (city?.country_code) params.set('country_code', city.country_code);
-    if (country?.country_name) params.set('country_name', country.country_name);
-    if (country?.country_name_en) params.set('country_name_en', country.country_name_en);
-    if (country?.region) params.set('region', country.region);
-    if (city?.state) params.set('state', city.state);
-    if (city?.state_en) params.set('state_en', city.state_en);
-    if (city?.city_name) params.set('city_name', city.city_name);
-    if (city?.city_name_en) params.set('city_name_en', city.city_name_en);
+    const cc = String(city?.country_code || country?.country_code || '').trim().toUpperCase();
+    const cityName = String(city?.city_name || '').trim();
+    const cityNameEn = String(city?.city_name_en || '').trim();
+    let countryName = String(country?.country_name || '').trim();
+    if (!countryName || (cityName && countryName === cityName && cc && cc !== cityName)) {
+      countryName = cc;
+    }
+    const countryNameEn = String(country?.country_name_en || '').trim();
+    const region = String(country?.region || city?.region || '').trim();
+
+    const hasCjk = (s) => /[\u3000-\u9fff]/.test(String(s || ''));
+    const safeCountryEn = hasCjk(countryNameEn) ? '' : countryNameEn;
+    const safeCityEn = hasCjk(cityNameEn) ? '' : cityNameEn;
+    const safeRegion = region && region !== 'WORLD' ? region : '';
+
+    if (cc) params.set('country_code', cc);
+    if (countryName) params.set('country_name', countryName);
+    if (safeCountryEn) params.set('country_name_en', safeCountryEn);
+    if (safeRegion) params.set('region', safeRegion);
+    if (city?.state) params.set('state', String(city.state).trim());
+    if (city?.state_en) params.set('state_en', String(city.state_en).trim());
+    if (cityName) params.set('city_name', cityName);
+    if (safeCityEn) params.set('city_name_en', safeCityEn);
     if (Number.isFinite(Number(city?.lat))) params.set('lat', String(city.lat));
     if (Number.isFinite(Number(city?.lng))) params.set('lng', String(city.lng));
     params.set('place_type', isIslandPlace(city) ? 'island' : 'city');
+    params.set('autofill', '1');
     return `${addPageBase}?${params.toString()}`;
   }
 

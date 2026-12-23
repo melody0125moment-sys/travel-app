@@ -1,0 +1,204 @@
+export async function readImageFile(file, spotId = '') {
+  let gps = null;
+  if (window.exifr?.gps) {
+    try {
+      gps = await window.exifr.gps(file);
+    } catch (_) {}
+  }
+
+  const caption = file.name.replace(/\.[^.]+$/, '');
+  const bitmap = await createImageBitmap(file);
+  const maxSide = 800;
+  const longest = Math.max(bitmap.width, bitmap.height);
+  const scale = longest > maxSide ? maxSide / longest : 1;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+  const dataUrl = canvas.toDataURL('image/webp', 0.65);
+
+  return { url: dataUrl, caption, spot_id: spotId, gps };
+}
+
+export async function appendFilesToState(files, spotId = '', { state, setStatus, onRender }) {
+  if (!files.length) return;
+  setStatus('読み込み中...');
+  for (const file of files) {
+    const item = await readImageFile(file, spotId);
+    state.photos.push(item);
+    if (item.gps?.latitude && item.gps?.longitude && !document.getElementById('lat').value) {
+      document.getElementById('lat').value = item.gps.latitude.toFixed(6);
+      document.getElementById('lng').value = item.gps.longitude.toFixed(6);
+    }
+  }
+  onRender();
+  setStatus(`${files.length}枚追加したよ`);
+}
+
+export function renderSpots({ state, getSpotTypeLabel, onFilesSelected, onRender }) {
+  const ul = document.getElementById('spot-list');
+  if (!ul) return;
+  ul.innerHTML = '';
+  ul.style.display = 'flex';
+  ul.style.flexDirection = 'column';
+  ul.style.gap = '14px';
+  ul.style.marginTop = '14px';
+
+  state.spots.forEach((s, idx) => {
+    const linked = state.photos
+      .map((p, photoIdx) => ({ photo: p, photoIdx }))
+      .filter(({ photo }) => photo.spot_id === s.spot_id);
+
+    const card = document.createElement('li');
+    card.className = 'spot-entry-card';
+    card.style.padding = '16px';
+    card.style.display = 'flex';
+    card.style.flexDirection = 'column';
+    card.style.gap = '12px';
+
+    const head = document.createElement('div');
+    head.className = 'spot-entry-head';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'spot-title-wrap';
+
+    const badge = document.createElement('span');
+    badge.className = 'spot-type-badge';
+    badge.textContent = getSpotTypeLabel(s);
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'spot-name-text';
+    nameEl.textContent = s.name;
+
+    titleWrap.appendChild(badge);
+    titleWrap.appendChild(nameEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'spot-actions';
+
+    const addPhotoBtn = document.createElement('button');
+    addPhotoBtn.type = 'button';
+    addPhotoBtn.className = 'btn-mini';
+    addPhotoBtn.textContent = '+ 写真を追加';
+    addPhotoBtn.onclick = () => {
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = 'image/*';
+      picker.multiple = true;
+      picker.onchange = (e) => onFilesSelected(Array.from(e.target.files || []), s.spot_id);
+      picker.click();
+    };
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'btn-mini is-danger';
+    del.textContent = '削除';
+    del.onclick = () => {
+      const removedId = state.spots[idx]?.spot_id;
+      state.spots.splice(idx, 1);
+      if (removedId) {
+        state.photos.forEach((p) => {
+          if (p.spot_id === removedId) p.spot_id = '';
+        });
+      }
+      onRender();
+    };
+
+    actions.appendChild(addPhotoBtn);
+    actions.appendChild(del);
+    head.appendChild(titleWrap);
+    head.appendChild(actions);
+    card.appendChild(head);
+
+    if (linked.length) {
+      const miniGrid = document.createElement('div');
+      miniGrid.className = 'spot-photos-mini';
+      miniGrid.style.marginTop = '2px';
+      miniGrid.style.marginBottom = '2px';
+      linked.forEach(({ photo, photoIdx }) => {
+        const thumb = document.createElement('div');
+        thumb.className = 'spot-photo-thumb';
+
+        const img = document.createElement('img');
+        img.src = photo.url;
+        img.alt = photo.caption;
+
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'photo-remove-btn';
+        rm.textContent = '×';
+        rm.onclick = () => {
+          state.photos[photoIdx].spot_id = '';
+          onRender();
+        };
+
+        thumb.appendChild(img);
+        thumb.appendChild(rm);
+        miniGrid.appendChild(thumb);
+      });
+      card.appendChild(miniGrid);
+    }
+
+    const memoWrap = document.createElement('div');
+    memoWrap.style.display = 'flex';
+    memoWrap.style.flexDirection = 'column';
+    memoWrap.style.gap = '6px';
+
+    const memoLabel = document.createElement('label');
+    memoLabel.className = 'spot-memo-label';
+    memoLabel.textContent = '訪問メモ';
+
+    const memoInput = document.createElement('input');
+    memoInput.type = 'text';
+    memoInput.className = 'spot-memo-input';
+    memoInput.value = s.memo || '';
+    memoInput.setAttribute('aria-label', `${s.name}の訪問メモ`);
+    memoInput.oninput = () => {
+      state.spots[idx].memo = memoInput.value;
+    };
+
+    memoWrap.appendChild(memoLabel);
+    memoWrap.appendChild(memoInput);
+    card.appendChild(memoWrap);
+
+    ul.appendChild(card);
+  });
+}
+
+export function renderPhotoPreviews({ state, onRender }) {
+  const wrap = document.getElementById('photo-preview-list');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  wrap.className = 'photo-preview-grid photo-preview-grid--compact';
+
+  const unlinked = state.photos
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ p }) => !p.spot_id);
+
+  unlinked.forEach(({ p, idx }) => {
+    const card = document.createElement('div');
+    card.className = 'photo-preview-card photo-preview-card--compact';
+
+    const img = document.createElement('img');
+    img.src = p.url;
+    img.alt = p.caption;
+    img.className = 'photo-preview-img photo-preview-img--compact';
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'photo-remove-btn photo-remove-btn--compact';
+    del.setAttribute('aria-label', `${p.caption}を削除`);
+    del.textContent = '×';
+    del.onclick = () => {
+      state.photos.splice(idx, 1);
+      onRender();
+    };
+
+    card.appendChild(img);
+    card.appendChild(del);
+    wrap.appendChild(card);
+  });
+}

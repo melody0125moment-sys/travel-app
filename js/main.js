@@ -5,7 +5,8 @@ import { createPanel } from './side-panel.js';
 
 let travelData = { countries: [], cities: [] };
 let activeCityKey = null;
-let panelMode = 'country'; // 'country' | 'city'
+let activeExternalCity = null;
+let panelMode = 'country'; // 'country' | 'city' | 'external'
 let earthAssetsLoaded = false;
 
 const lightbox = initLightbox();
@@ -19,6 +20,7 @@ const globe = createGlobe({
   onPinSelect: (city) => selectCity(city, true, true),
   onResetClick: () => {
     activeCityKey = null;
+    activeExternalCity = null;
     panelMode = 'country';
     const initialCity =
       (travelData.cities || []).find((c) => c.country_code === 'JP') || travelData.cities?.[0];
@@ -27,6 +29,7 @@ const globe = createGlobe({
 });
 
 function selectCity(city, shouldFocus = true, highlightCity = true) {
+  activeExternalCity = null;
   activeCityKey = city ? getCityDedupKey(city) : null;
   panelMode = highlightCity ? 'city' : 'country';
   if (shouldFocus) globe.focusCity(city);
@@ -34,6 +37,7 @@ function selectCity(city, shouldFocus = true, highlightCity = true) {
 }
 
 function selectCountry(country) {
+  activeExternalCity = null;
   const citiesInCountry = (travelData.cities || []).filter(
     (city) => city.country_code === country.country_code
   );
@@ -145,7 +149,8 @@ function focusExternalPlace(place) {
   };
 
   activeCityKey = null;
-  panelMode = isCountry ? 'country' : 'city';
+  activeExternalCity = isCountry ? null : virtualCity;
+  panelMode = isCountry ? 'country' : 'external';
   globe.focusCity(virtualCity);
 
   const matchedCountry = (travelData.countries || []).find(
@@ -430,6 +435,25 @@ searchInput?.addEventListener('input', () => {
 function applyTravelData(nextData, { isBackground = false } = {}) {
   travelData = nextData;
   globe.renderPins(travelData.cities, travelData.countries);
+
+  if (panelMode === 'external' && activeExternalCity) {
+    const extKey = getCityDedupKey(activeExternalCity);
+    const nowVisited = (travelData.cities || []).find((c) => getCityDedupKey(c) === extKey);
+    if (nowVisited) {
+      activeExternalCity = null;
+      activeCityKey = extKey;
+      panelMode = 'city';
+      panel.render(travelData, nowVisited, { highlightCity: true, mode: 'city' });
+    } else if (!isBackground) {
+      panel.render(travelData, activeExternalCity, { highlightCity: true, mode: 'city' });
+    }
+
+    if (!isBackground && !earthAssetsLoaded) {
+      earthAssetsLoaded = true;
+      return globe.loadEarthAssets(travelData);
+    }
+    return;
+  }
 
   const matchedCity = activeCityKey
     ? (travelData.cities || []).find((c) => getCityDedupKey(c) === activeCityKey)

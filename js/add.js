@@ -1,53 +1,19 @@
+import {
+  REGION_BY_COUNTRY,
+  classifyPlaceType,
+  resolvePlaceType,
+  searchPlaces,
+  applyCandidateToForm,
+  initQueryPrefill
+} from './add-geocode.js';
+import {
+  appendFilesToState,
+  renderSpots as renderSpotsUI,
+  renderPhotoPreviews as renderPhotoPreviewsUI
+} from './add-media.js';
+
 const STORAGE_KEY = 'voyage_log_custom_data_v1';
 const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHufSS9aSC2xMsTLgU7mEWBjZ5C-t47BLu_3m6DOl3GBY-uVyLQ18vE4WGyA/exec';
-
-const REGION_BY_COUNTRY = {
-  JP: 'EAST ASIA',
-  KR: 'EAST ASIA',
-  CN: 'EAST ASIA',
-  TW: 'EAST ASIA',
-  TH: 'SOUTHEAST ASIA',
-  PH: 'SOUTHEAST ASIA',
-  VN: 'SOUTHEAST ASIA',
-  ID: 'SOUTHEAST ASIA',
-  MY: 'SOUTHEAST ASIA',
-  SG: 'SOUTHEAST ASIA',
-  IN: 'SOUTH ASIA',
-  FR: 'EUROPE',
-  IT: 'EUROPE',
-  ES: 'EUROPE',
-  GB: 'EUROPE',
-  CH: 'EUROPE',
-  DE: 'EUROPE',
-  US: 'NORTH AMERICA',
-  CA: 'NORTH AMERICA',
-  AU: 'OCEANIA',
-  NZ: 'OCEANIA'
-};
-
-const COUNTRY_NAME_EN = {
-  JP: 'Japan',
-  KR: 'South Korea',
-  CN: 'China',
-  TW: 'Taiwan',
-  TH: 'Thailand',
-  PH: 'Philippines',
-  VN: 'Vietnam',
-  ID: 'Indonesia',
-  MY: 'Malaysia',
-  SG: 'Singapore',
-  IN: 'India',
-  FR: 'France',
-  IT: 'Italy',
-  ES: 'Spain',
-  GB: 'United Kingdom',
-  CH: 'Switzerland',
-  DE: 'Germany',
-  US: 'United States',
-  CA: 'Canada',
-  AU: 'Australia',
-  NZ: 'New Zealand'
-};
 
 const SPOT_TYPE_LABELS = {
   world_heritage: '世界遺産',
@@ -141,6 +107,18 @@ function saveStorage(data) {
 
 function getSpotTypeLabel(spot) {
   return spot.type_label || SPOT_TYPE_LABELS[spot.type] || spot.type;
+}
+
+function renderMediaAll() {
+  renderSpotsUI({
+    state,
+    getSpotTypeLabel,
+    onFilesSelected: (files, spotId) => {
+      void appendFilesToState(files, spotId, { state, setStatus, onRender: renderMediaAll });
+    },
+    onRender: renderMediaAll
+  });
+  renderPhotoPreviewsUI({ state, onRender: renderMediaAll });
 }
 
 // 年月日セレクト初期化
@@ -254,261 +232,6 @@ function initCompanionsUI() {
   parent.appendChild(chips);
 }
 
-// ジオコーディング
-function classifyPlaceType(item) {
-  const cls = item.class || '';
-  const type = item.type || '';
-  if (type === 'island' || type === 'archipelago' || /島|諸島|island|islands/i.test(item.display_name || '')) {
-    return 'island';
-  }
-  if (cls === 'tourism' || type === 'attraction') return 'spot';
-  return 'city';
-}
-
-function resolvePlaceType(fd, cityName, cityNameEn) {
-  const selected = String(fd.get('place_type') || 'auto').trim().toLowerCase();
-  if (selected === 'island' || selected === 'city') return selected;
-
-  const fromDataset = String(form?.dataset.placeType || '').trim().toLowerCase();
-  if (fromDataset === 'island') return 'island';
-
-  const combined = `${cityName} ${cityNameEn}`;
-  if (/島$|諸島$|列島$|\bislands?\b|\barchipelago\b/i.test(combined)) {
-    return 'island';
-  }
-  return 'city';
-}
-
-function pickLocalizedName(item, addr, langs = ['ja', 'en']) {
-  const nd = item?.namedetails || {};
-  for (const lang of langs) {
-    const v = nd[`name:${lang}`];
-    if (v && String(v).trim()) return String(v).trim();
-  }
-  return (
-    item?.name ||
-    addr?.island ||
-    addr?.archipelago ||
-    addr?.city ||
-    addr?.town ||
-    addr?.village ||
-    addr?.municipality ||
-    (item?.display_name || '').split(',')[0].trim()
-  );
-}
-
-function buildFallbackQueries(rawQuery) {
-  const q = rawQuery.trim();
-  const queries = [q];
-
-  if (/(諸島|列島)$/.test(q)) {
-    const base = q.replace(/(諸島|列島)$/, '');
-    queries.push(`${base}島`, base);
-  }
-  if (/島$/.test(q) && q.length > 1) {
-    queries.push(q.replace(/島$/, ''));
-  }
-  return Array.from(new Set(queries.filter(Boolean)));
-}
-
-function isFacilityLikeName(name) {
-  return /\b(city hall|town hall|municipality|station|airport|terminal|hospital|school|university)\b|市役所|区役所|役場|駅|空港/i.test(
-    String(name || '')
-  );
-}
-
-function isSeaOrWaterName(name) {
-  return /\b(sea|ocean|bay|gulf|strait|channel)\b|海$|湾$|海峡$/i.test(String(name || '').trim());
-}
-
-async function fetchNominatim(query, lang = 'ja,en') {
-  const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1&accept-language=${encodeURIComponent(lang)}&limit=6&q=${encodeURIComponent(query)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
-  return res.json();
-}
-
-async function fetchPhoton(query) {
-  const url = `https://photon.komoot.io/api/?lang=en&limit=6&q=${encodeURIComponent(query)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Photon HTTP ${res.status}`);
-  const data = await res.json();
-  return (data.features || []).map((f) => {
-    const p = f.properties || {};
-    const [lon, lat] = f.geometry?.coordinates || [];
-    return {
-      lat,
-      lon,
-      name: p.name || '',
-      class: p.osm_key || '',
-      type: p.osm_value || '',
-      display_name: [p.name, p.state, p.country].filter(Boolean).join(', '),
-      namedetails: { 'name:en': p.name || '' },
-      address: {
-        country: p.country || '',
-        country_code: p.countrycode || '',
-        state: p.state || '',
-        island: p.osm_value === 'island' ? p.name : '',
-        city: p.city || ''
-      }
-    };
-  });
-}
-
-async function searchPlaces(rawQuery) {
-  const q = rawQuery.trim();
-  if (!q) return [];
-
-  const candidates = buildFallbackQueries(q);
-
-  for (const query of candidates) {
-    try {
-      const jaItems = await fetchNominatim(query, 'ja,en');
-      if (jaItems.length) return jaItems;
-    } catch (err) {
-      console.warn('Nominatim (ja,en) fallback:', err);
-    }
-
-    try {
-      const enItems = await fetchNominatim(query, 'en');
-      if (enItems.length) return enItems;
-    } catch (err) {
-      console.warn('Nominatim (en) fallback:', err);
-    }
-  }
-
-  return fetchPhoton(q);
-}
-
-async function fetchEnglishAddressByCoords(lat, lng) {
-  try {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&namedetails=1&accept-language=en&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}`;
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (_) {
-    return null;
-  }
-}
-
-async function applyCandidateToForm(item) {
-  const addr = item.address || {};
-  const cc = (addr.country_code || '').toUpperCase();
-  const placeType = classifyPlaceType(item);
-
-  const rawQuery = String(document.getElementById('geocode_query')?.value || '').trim();
-  const isAsciiQuery = /^[a-zA-Z0-9\s.'-]+$/.test(rawQuery);
-
-  const primaryNameJa = pickLocalizedName(item, addr, ['ja']) || item.name || rawQuery;
-  const primaryNameEn =
-    pickLocalizedName(item, addr, ['en']) ||
-    (isAsciiQuery ? rawQuery : '') ||
-    item.name ||
-    primaryNameJa;
-
-  document.getElementById('country_code').value = cc || 'PH';
-  const regionEl = document.getElementById('region');
-  if (regionEl && REGION_BY_COUNTRY[cc]) regionEl.value = REGION_BY_COUNTRY[cc];
-
-  const countryNameJa = item.namedetails?.['name:ja'] || addr.country || '';
-  const countryNameEn = COUNTRY_NAME_EN[cc] || '';
-
-  const stateJa = String(addr.state || addr.region || '').trim();
-  let stateEn = '';
-
-  document.getElementById('country_name').value = countryNameJa;
-  document.getElementById('country_name_en').value = countryNameEn;
-  document.getElementById('city_name').value = primaryNameJa;
-  document.getElementById('city_name_en').value = primaryNameEn;
-
-  const stateEl = document.getElementById('state');
-  const stateEnEl = document.getElementById('state_en');
-  if (stateEl) stateEl.value = stateJa;
-  if (stateEnEl) stateEnEl.value = stateEn;
-  if (form) {
-    form.dataset.state = stateJa;
-    form.dataset.stateEn = stateEn;
-  }
-
-  const latNum = Number(item.lat);
-  const lngNum = Number(item.lon);
-  document.getElementById('lat').value = latNum.toFixed(6);
-  document.getElementById('lng').value = lngNum.toFixed(6);
-
-  form.dataset.placeType = placeType;
-  const placeTypeSelect = document.getElementById('place_type');
-  if (placeTypeSelect && placeTypeSelect.value === 'auto' && (placeType === 'island' || placeType === 'city')) {
-    placeTypeSelect.value = placeType;
-  }
-
-  if (Number.isFinite(latNum) && Number.isFinite(lngNum)) {
-    const rev = await fetchEnglishAddressByCoords(latNum, lngNum);
-    const revAddr = rev?.address || {};
-    const revCountryEn = COUNTRY_NAME_EN[cc] || revAddr.country || countryNameEn;
-    const revStateEn = String(revAddr.state || revAddr.region || '').trim();
-
-    if (revCountryEn && document.getElementById('country_name_en')) {
-      document.getElementById('country_name_en').value = revCountryEn;
-    }
-
-    // すでに候補由来の英語名がある場合は、施設名・海域名・空欄のときだけ逆ジオで補完
-    const currentEn = String(document.getElementById('city_name_en')?.value || '').trim();
-    const shouldReplaceEn = !currentEn || isFacilityLikeName(currentEn) || isSeaOrWaterName(currentEn);
-    if (shouldReplaceEn) {
-      const revCityEn =
-        placeType === 'island'
-          ? revAddr.island || rev?.namedetails?.['name:en'] || primaryNameEn
-          : revAddr.city || revAddr.town || revAddr.village || rev?.namedetails?.['name:en'] || primaryNameEn;
-      const cleanedCityEn = isFacilityLikeName(revCityEn)
-        ? (primaryNameEn || revStateEn || primaryNameJa)
-        : revCityEn;
-      if (cleanedCityEn && document.getElementById('city_name_en')) {
-        document.getElementById('city_name_en').value = cleanedCityEn;
-      }
-    }
-
-    if (revStateEn && !stateEnEl?.value) {
-      stateEn = revStateEn;
-      if (stateEnEl) stateEnEl.value = revStateEn;
-      if (form) form.dataset.stateEn = revStateEn;
-    }
-  }
-}
-
-function initQueryPrefill() {
-  if (!form) return;
-  const params = new URLSearchParams(window.location.search);
-  if (!params.toString()) return;
-
-  const setVal = (id, key) => {
-    const val = params.get(key);
-    const el = document.getElementById(id);
-    if (el && val !== null && val !== '') el.value = val;
-  };
-
-  setVal('country_code', 'country_code');
-  setVal('region', 'region');
-  setVal('country_name', 'country_name');
-  setVal('country_name_en', 'country_name_en');
-  setVal('city_name', 'city_name');
-  setVal('city_name_en', 'city_name_en');
-  setVal('state', 'state');
-  setVal('state_en', 'state_en');
-  setVal('lat', 'lat');
-  setVal('lng', 'lng');
-
-  const placeType = (params.get('place_type') || '').trim().toLowerCase();
-  if (placeType === 'island' || placeType === 'city') {
-    const selectEl = document.getElementById('place_type');
-    if (selectEl) selectEl.value = placeType;
-    form.dataset.placeType = placeType;
-  }
-  const stateParam = String(params.get('state') || '').trim();
-  if (stateParam) form.dataset.state = stateParam;
-  const stateEnParam = String(params.get('state_en') || '').trim();
-  if (stateEnParam) form.dataset.stateEn = stateEnParam;
-}
-
 function renderGeocodeCandidates(items) {
   const wrap = document.getElementById('geocode-candidates');
   if (!wrap) return;
@@ -529,7 +252,7 @@ function renderGeocodeCandidates(items) {
     const shortLabel = (item.display_name || '').split(',').slice(0, 3).join(', ');
     btn.textContent = `[${badgeText[kind]}] ${shortLabel}`;
     btn.onclick = () => {
-      void applyCandidateToForm(item);
+      void applyCandidateToForm(form, item);
       setStatus(`「${item.name || shortLabel}」を反映したよ`);
     };
     wrap.appendChild(btn);
@@ -600,182 +323,6 @@ function initSpotSearchUI() {
   });
 }
 
-// 画像読み込み（GAS送信向けに軽量化）
-async function readImageFile(file, spotId = '') {
-  let gps = null;
-  if (window.exifr?.gps) {
-    try {
-      gps = await window.exifr.gps(file);
-    } catch (_) {}
-  }
-
-  const caption = file.name.replace(/\.[^.]+$/, '');
-  const bitmap = await createImageBitmap(file);
-  const maxSide = 800;
-  const longest = Math.max(bitmap.width, bitmap.height);
-  const scale = longest > maxSide ? maxSide / longest : 1;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-
-  const dataUrl = canvas.toDataURL('image/webp', 0.65);
-
-  return { url: dataUrl, caption, spot_id: spotId, gps };
-}
-
-async function appendFilesToState(files, spotId = '') {
-  if (!files.length) return;
-  setStatus('読み込み中...');
-  for (const file of files) {
-    const item = await readImageFile(file, spotId);
-    state.photos.push(item);
-    if (item.gps?.latitude && item.gps?.longitude && !document.getElementById('lat').value) {
-      document.getElementById('lat').value = item.gps.latitude.toFixed(6);
-      document.getElementById('lng').value = item.gps.longitude.toFixed(6);
-    }
-  }
-  renderSpots();
-  renderPhotoPreviews();
-  setStatus(`${files.length}枚追加したよ`);
-}
-
-function renderSpots() {
-  const ul = document.getElementById('spot-list');
-  if (!ul) return;
-  ul.innerHTML = '';
-  ul.style.display = 'flex';
-  ul.style.flexDirection = 'column';
-  ul.style.gap = '14px';
-  ul.style.marginTop = '14px';
-
-  state.spots.forEach((s, idx) => {
-    const linked = state.photos
-      .map((p, photoIdx) => ({ photo: p, photoIdx }))
-      .filter(({ photo }) => photo.spot_id === s.spot_id);
-
-    const card = document.createElement('li');
-    card.className = 'spot-entry-card';
-    card.style.padding = '16px';
-    card.style.display = 'flex';
-    card.style.flexDirection = 'column';
-    card.style.gap = '12px';
-
-    const head = document.createElement('div');
-    head.className = 'spot-entry-head';
-
-    const titleWrap = document.createElement('div');
-    titleWrap.className = 'spot-title-wrap';
-
-    const badge = document.createElement('span');
-    badge.className = 'spot-type-badge';
-    badge.textContent = getSpotTypeLabel(s);
-
-    const nameEl = document.createElement('span');
-    nameEl.className = 'spot-name-text';
-    nameEl.textContent = s.name;
-
-    titleWrap.appendChild(badge);
-    titleWrap.appendChild(nameEl);
-
-    const actions = document.createElement('div');
-    actions.className = 'spot-actions';
-
-    const addPhotoBtn = document.createElement('button');
-    addPhotoBtn.type = 'button';
-    addPhotoBtn.className = 'btn-mini';
-    addPhotoBtn.textContent = '+ 写真を追加';
-    addPhotoBtn.onclick = () => {
-      const picker = document.createElement('input');
-      picker.type = 'file';
-      picker.accept = 'image/*';
-      picker.multiple = true;
-      picker.onchange = (e) => appendFilesToState(Array.from(e.target.files || []), s.spot_id);
-      picker.click();
-    };
-
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'btn-mini is-danger';
-    del.textContent = '削除';
-    del.onclick = () => {
-      const removedId = state.spots[idx]?.spot_id;
-      state.spots.splice(idx, 1);
-      if (removedId) {
-        state.photos.forEach((p) => {
-          if (p.spot_id === removedId) p.spot_id = '';
-        });
-      }
-      renderSpots();
-      renderPhotoPreviews();
-    };
-
-    actions.appendChild(addPhotoBtn);
-    actions.appendChild(del);
-    head.appendChild(titleWrap);
-    head.appendChild(actions);
-    card.appendChild(head);
-
-    // 1. 写真を先に表示
-    if (linked.length) {
-      const miniGrid = document.createElement('div');
-      miniGrid.className = 'spot-photos-mini';
-      miniGrid.style.marginTop = '2px';
-      miniGrid.style.marginBottom = '2px';
-      linked.forEach(({ photo, photoIdx }) => {
-        const thumb = document.createElement('div');
-        thumb.className = 'spot-photo-thumb';
-
-        const img = document.createElement('img');
-        img.src = photo.url;
-        img.alt = photo.caption;
-
-        const rm = document.createElement('button');
-        rm.type = 'button';
-        rm.className = 'photo-remove-btn';
-        rm.textContent = '×';
-        rm.onclick = () => {
-          state.photos[photoIdx].spot_id = '';
-          renderSpots();
-          renderPhotoPreviews();
-        };
-
-        thumb.appendChild(img);
-        thumb.appendChild(rm);
-        miniGrid.appendChild(thumb);
-      });
-      card.appendChild(miniGrid);
-    }
-
-    // 2. そのあとに訪問メモ
-    const memoWrap = document.createElement('div');
-    memoWrap.style.display = 'flex';
-    memoWrap.style.flexDirection = 'column';
-    memoWrap.style.gap = '6px';
-
-    const memoLabel = document.createElement('label');
-    memoLabel.className = 'spot-memo-label';
-    memoLabel.textContent = '訪問メモ';
-
-    const memoInput = document.createElement('input');
-    memoInput.type = 'text';
-    memoInput.className = 'spot-memo-input';
-    memoInput.value = s.memo || '';
-    memoInput.setAttribute('aria-label', `${s.name}の訪問メモ`);
-    memoInput.oninput = () => {
-      state.spots[idx].memo = memoInput.value;
-    };
-
-    memoWrap.appendChild(memoLabel);
-    memoWrap.appendChild(memoInput);
-    card.appendChild(memoWrap);
-
-    ul.appendChild(card);
-  });
-}
-
 document.getElementById('btn-add-spot')?.addEventListener('click', () => {
   const selectEl = document.getElementById('spot_type');
   const type = selectEl?.value || 'landmark';
@@ -792,49 +339,15 @@ document.getElementById('btn-add-spot')?.addEventListener('click', () => {
     photos: []
   });
   document.getElementById('spot_name').value = '';
-  renderSpots();
-  renderPhotoPreviews();
+  renderMediaAll();
 });
 
-// 都市直下（spot_id === ''）のみ表示（ファイル名・セレクトは非表示）
-function renderPhotoPreviews() {
-  const wrap = document.getElementById('photo-preview-list');
-  if (!wrap) return;
-  wrap.innerHTML = '';
-  wrap.className = 'photo-preview-grid photo-preview-grid--compact';
-
-  const unlinked = state.photos
-    .map((p, idx) => ({ p, idx }))
-    .filter(({ p }) => !p.spot_id);
-
-  unlinked.forEach(({ p, idx }) => {
-    const card = document.createElement('div');
-    card.className = 'photo-preview-card photo-preview-card--compact';
-
-    const img = document.createElement('img');
-    img.src = p.url;
-    img.alt = p.caption;
-    img.className = 'photo-preview-img photo-preview-img--compact';
-
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'photo-remove-btn photo-remove-btn--compact';
-    del.setAttribute('aria-label', `${p.caption}を削除`);
-    del.textContent = '×';
-    del.onclick = () => {
-      state.photos.splice(idx, 1);
-      renderSpots();
-      renderPhotoPreviews();
-    };
-
-    card.appendChild(img);
-    card.appendChild(del);
-    wrap.appendChild(card);
-  });
-}
-
 document.getElementById('photos')?.addEventListener('change', async (e) => {
-  await appendFilesToState(Array.from(e.target.files || []), '');
+  await appendFilesToState(Array.from(e.target.files || []), '', {
+    state,
+    setStatus,
+    onRender: renderMediaAll
+  });
   e.target.value = '';
 });
 
@@ -859,7 +372,7 @@ form?.addEventListener('submit', async (e) => {
   const lng = Number(fd.get('lng'));
   const visitStart = String(fd.get('visit_start') || '');
   const visitEnd = String(fd.get('visit_end') || '');
-  const placeType = resolvePlaceType(fd, cityName, cityNameEn);
+  const placeType = resolvePlaceType(form, fd, cityName, cityNameEn);
 
   const typedCompanions = String(fd.get('companions') || '')
     .split(/[\/／・,、|]+/)
@@ -1008,4 +521,4 @@ form?.addEventListener('submit', async (e) => {
 initDateSelects();
 initCompanionsUI();
 initSpotSearchUI();
-initQueryPrefill();
+initQueryPrefill(form, geocodeInput);
