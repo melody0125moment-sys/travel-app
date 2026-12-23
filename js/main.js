@@ -5,6 +5,7 @@ import { createPanel } from './side-panel.js';
 
 let travelData = { countries: [], cities: [] };
 let activeCityKey = null;
+let panelMode = 'country'; // 'country' | 'city'
 let earthAssetsLoaded = false;
 
 const lightbox = initLightbox();
@@ -18,16 +19,18 @@ const globe = createGlobe({
   onPinSelect: (city) => selectCity(city, true, true),
   onResetClick: () => {
     activeCityKey = null;
+    panelMode = 'country';
     const initialCity =
       (travelData.cities || []).find((c) => c.country_code === 'JP') || travelData.cities?.[0];
-    if (initialCity) panel.render(travelData, initialCity, { highlightCity: false });
+    if (initialCity) panel.render(travelData, initialCity, { highlightCity: false, mode: 'country' });
   }
 });
 
 function selectCity(city, shouldFocus = true, highlightCity = true) {
   activeCityKey = city ? getCityDedupKey(city) : null;
+  panelMode = highlightCity ? 'city' : 'country';
   if (shouldFocus) globe.focusCity(city);
-  panel.render(travelData, city, { highlightCity });
+  panel.render(travelData, city, { highlightCity, mode: panelMode });
 }
 
 function selectCountry(country) {
@@ -35,11 +38,12 @@ function selectCountry(country) {
     (city) => city.country_code === country.country_code
   );
   const representativeCity = citiesInCountry[0];
+  panelMode = 'country';
 
   if (representativeCity) {
     activeCityKey = getCityDedupKey(representativeCity);
     globe.focusCity(representativeCity);
-    panel.render(travelData, representativeCity, { highlightCity: false });
+    panel.render(travelData, representativeCity, { highlightCity: false, mode: 'country' });
     return;
   }
 
@@ -142,7 +146,11 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
     travelData.cities?.[0];
 
   if (initialCity) {
-    panel.render(travelData, initialCity, { highlightCity: Boolean(matchedCity) });
+    const shouldHighlight = panelMode === 'city' && Boolean(matchedCity);
+    panel.render(travelData, initialCity, {
+      highlightCity: shouldHighlight,
+      mode: shouldHighlight ? 'city' : 'country'
+    });
   }
 
   if (!isBackground && !earthAssetsLoaded) {

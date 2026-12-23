@@ -16,8 +16,22 @@ const lightbox = initLightbox();
 function formatDateLabel(raw) {
   if (!raw) return '';
   const str = String(raw).trim();
-  if (/^\d{4}[-/]\d{2}([-/]\d{2})?$/.test(str)) {
-    return str.replace(/-/g, '/');
+
+  // YYYY-MM-DD / YYYY/MM/DD はタイムゾーン補正なしでそのまま使う
+  const ymdMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (ymdMatch) {
+    const yyyy = ymdMatch[1];
+    const mm = String(Number(ymdMatch[2])).padStart(2, '0');
+    const dd = String(Number(ymdMatch[3])).padStart(2, '0');
+    return `${yyyy}/${mm}/${dd}`;
+  }
+
+  // YYYY-MM / YYYY/MM
+  const ymMatch = str.match(/^(\d{4})[-/](\d{1,2})$/);
+  if (ymMatch) {
+    const yyyy = ymMatch[1];
+    const mm = String(Number(ymMatch[2])).padStart(2, '0');
+    return `${yyyy}/${mm}`;
   }
 
   const d = new Date(str);
@@ -29,18 +43,35 @@ function formatDateLabel(raw) {
   const mm = String(jst.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(jst.getUTCDate()).padStart(2, '0');
 
-  if (dd === '01' && str.includes('T')) {
+  if (dd === '01' && /T00:00:00(?:\.000)?Z$/i.test(str)) {
     return `${yyyy}/${mm}`;
   }
   return `${yyyy}/${mm}/${dd}`;
 }
 
+function parseVisitSortKey(raw) {
+  if (!raw) return Number.POSITIVE_INFINITY;
+  const str = String(raw).trim();
+  const match = str.match(/^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?/);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    const day = match[3] ? Number(match[3]) : 1;
+    return Date.UTC(year, month, day);
+  }
+  const time = Date.parse(str);
+  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
+}
+
 function getSortedVisits(city) {
-  const visits = Array.isArray(city.visits) ? [...city.visits] : [];
+  const visits = Array.isArray(city.visits)
+    ? city.visits.map((v, originalIndex) => ({ ...v, _originalIndex: originalIndex }))
+    : [];
   visits.sort((a, b) => {
-    const ka = formatDateLabel(a?.visit_start || a?.taken_at || '');
-    const kb = formatDateLabel(b?.visit_start || b?.taken_at || '');
-    return ka.localeCompare(kb);
+    const ka = parseVisitSortKey(a?.visit_start || a?.taken_at || a?.visit_end);
+    const kb = parseVisitSortKey(b?.visit_start || b?.taken_at || b?.visit_end);
+    if (ka !== kb) return ka - kb;
+    return (a?._originalIndex ?? 0) - (b?._originalIndex ?? 0);
   });
   return visits;
 }
@@ -174,6 +205,12 @@ function renderVisitTimeline(city, visits) {
 
   visits.forEach((v, idx) => {
     const details = document.createElement('details');
+    const visitId = v.visit_id || v.id || '';
+    const originalIndex = typeof v._originalIndex === 'number' ? v._originalIndex : idx;
+    if (visitId) details.dataset.visitId = String(visitId);
+    details.dataset.visitIndex = String(originalIndex);
+    details.dataset.sortedIndex = String(idx);
+
     details.style.borderRadius = '12px';
     details.style.border = '1px solid rgba(148, 163, 184, 0.22)';
     details.style.background = 'rgba(15, 23, 42, 0.45)';
@@ -344,7 +381,7 @@ function renderVisitTimeline(city, visits) {
       body.appendChild(groupsWrap);
     }
 
-   // スポット未紐づけの回写真があれば下にまとめて表示
+    // スポット未紐づけの回写真があれば下にまとめて表示
     const unlinkedPhotos = vPhotos.filter((p) => !p.spot_id);
     if (unlinkedPhotos.length) {
       const label = document.createElement('div');
@@ -362,6 +399,32 @@ function renderVisitTimeline(city, visits) {
   });
 
   wrap.appendChild(list);
+}
+
+function openRequestedVisitFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const targetVisitId = params.get('visit') || params.get('visit_id');
+  const targetVisitIndex = params.get('visit_index');
+  const shouldOpen = params.get('open_visit') === '1' || Boolean(targetVisitId || targetVisitIndex !== null);
+
+  if (!shouldOpen) return;
+
+  const wrap = document.getElementById('city-visit-timeline');
+  if (!wrap) return;
+
+  let targetEl = null;
+  if (targetVisitId) {
+    targetEl = wrap.querySelector(`[data-visit-id="${CSS.escape(targetVisitId)}"]`);
+  }
+  if (!targetEl && targetVisitIndex !== null) {
+    targetEl = wrap.querySelector(`[data-visit-index="${CSS.escape(targetVisitIndex)}"]`);
+  }
+  if (!targetEl) return;
+
+  targetEl.open = true;
+  requestAnimationFrame(() => {
+    targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 }
 
 async function init() {
@@ -383,7 +446,8 @@ async function init() {
 
   const visits = getSortedVisits(city);
   const visitCount = visits.length > 0 ? visits.length : Number(city.visit_count) || 0;
-  const latestVisit = visits[visits.length - 1];
+  const datedVisits = visits.filter((v) => parseVisitSortKey(v?.visit_start || v?.taken_at || v?.visit_end) !== Number.POSITIVE_INFINITY);
+  const latestVisit = datedVisits[datedVisits.length - 1] || visits[visits.length - 1];
 
   const country = (travelData.countries || []).find((c) => c.country_code === city.country_code);
   document.title = `${city.city_name} - Voyage Log`;
@@ -403,6 +467,7 @@ async function init() {
   renderVisitTimeline(city, visits);
   renderSpots(city.spots || []);
   renderPhotos(city.photos || []);
+  openRequestedVisitFromUrl();
 }
 
 init();

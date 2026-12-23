@@ -28,12 +28,18 @@ function parseVisitSortKey(raw) {
 
 function extractCityVisits(city) {
   const cityName = city?.city_name || city?.city_name_en || '';
+  const cityId = city?.city_id || '';
+  const cityKey = getCityDedupKey(city);
   const rawVisits = Array.isArray(city?.visits) ? city.visits : [];
 
   if (rawVisits.length) {
-    return rawVisits.map((v) => ({
+    return rawVisits.map((v, idx) => ({
       ...v,
-      city_name: v?.city_name || cityName
+      city_name: v?.city_name || cityName,
+      city_id: cityId,
+      city_key: cityKey,
+      visit_id: v?.visit_id || v?.id || '',
+      visit_index: idx
     }));
   }
 
@@ -42,6 +48,10 @@ function extractCityVisits(city) {
     return [
       {
         city_name: cityName,
+        city_id: cityId,
+        city_key: cityKey,
+        visit_id: '',
+        visit_index: 0,
         visit_start: (parts[0] || '').trim(),
         visit_end: (parts[1] || '').trim(),
         companions: city.companions || ''
@@ -96,6 +106,19 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     const params = new URLSearchParams();
     if (city.city_id) params.set('id', city.city_id);
     params.set('key', getCityDedupKey(city));
+    return `${cityPageBase}?${params.toString()}`;
+  }
+
+  function buildVisitDetailUrl(visit) {
+    const params = new URLSearchParams();
+    if (visit?.city_id) params.set('id', visit.city_id);
+    if (visit?.city_key) params.set('key', visit.city_key);
+    if (visit?.visit_id) {
+      params.set('visit', visit.visit_id);
+    } else if (typeof visit?.visit_index === 'number') {
+      params.set('visit_index', String(visit.visit_index));
+    }
+    params.set('open_visit', '1');
     return `${cityPageBase}?${params.toString()}`;
   }
 
@@ -326,6 +349,7 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     titleText,
     visits,
     showCityName = false,
+    linkVisits = false,
     detailUrl = '',
     placement = 'before-photos',
     visible = true
@@ -383,7 +407,9 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     list.style.gap = '8px';
 
     visits.forEach((v) => {
-      const row = document.createElement('div');
+      const isClickable = linkVisits && (v?.city_id || v?.city_key);
+      const row = document.createElement(isClickable ? 'a' : 'div');
+      row.style.display = 'block';
       row.style.padding = '10px 12px';
       row.style.borderRadius = '10px';
       row.style.border = '1px solid rgba(148, 163, 184, 0.18)';
@@ -391,6 +417,21 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       row.style.fontSize = '12px';
       row.style.lineHeight = '1.5';
       row.style.color = '#e2e8f0';
+      row.style.textDecoration = 'none';
+
+      if (isClickable) {
+        row.href = buildVisitDetailUrl(v);
+        row.style.cursor = 'pointer';
+        row.style.transition = 'border-color 0.15s ease, background 0.15s ease';
+        row.addEventListener('mouseenter', () => {
+          row.style.borderColor = 'rgba(147, 197, 253, 0.55)';
+          row.style.background = 'rgba(255, 255, 255, 0.08)';
+        });
+        row.addEventListener('mouseleave', () => {
+          row.style.borderColor = 'rgba(148, 163, 184, 0.18)';
+          row.style.background = 'rgba(255, 255, 255, 0.04)';
+        });
+      }
 
       const startLabel = formatVisitDateJp(v?.visit_start);
       const endLabel = formatVisitDateJp(v?.visit_end);
@@ -533,6 +574,7 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
         titleText: 'VISIT TIMELINE',
         visits: getSortedCityVisits(city),
         showCityName: false,
+        linkVisits: true,
         detailUrl: buildCityDetailUrl(city),
         placement: 'before-photos',
         visible: true
@@ -564,6 +606,7 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       titleText: 'VISITED TIMELINES',
       visits: getSortedCountryVisits(countryCities),
       showCityName: true,
+      linkVisits: true,
       detailUrl: '',
       placement: 'after-cities',
       visible: true

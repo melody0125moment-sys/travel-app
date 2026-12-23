@@ -23,11 +23,42 @@ export function getUniqueCountryCities(travelData, countryCode) {
   return unique;
 }
 
+function normalizeDateField(raw) {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  const ymd = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (ymd) {
+    return `${ymd[1]}-${String(Number(ymd[2])).padStart(2, '0')}-${String(Number(ymd[3])).padStart(2, '0')}`;
+  }
+  const ym = str.match(/^(\d{4})[-/.](\d{1,2})$/);
+  if (ym) {
+    return `${ym[1]}-${String(Number(ym[2])).padStart(2, '0')}`;
+  }
+  const d = new Date(str);
+  if (Number.isNaN(d.getTime())) return str;
+  const jst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
+  const yyyy = jst.getUTCFullYear();
+  const mm = String(jst.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(jst.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function parseVisitTimestamp(raw) {
+  const norm = normalizeDateField(raw);
+  const ymd = norm.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymd) return Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+  const ym = norm.match(/^(\d{4})-(\d{2})$/);
+  if (ym) return Date.UTC(Number(ym[1]), Number(ym[2]) - 1, 1);
+  const t = Date.parse(norm);
+  return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
+}
+
 function sortVisitsChronologically(visits) {
   return [...(visits || [])].sort((a, b) => {
-    const da = String(a?.visit_start || '');
-    const db = String(b?.visit_start || '');
-    return da.localeCompare(db);
+    const ta = parseVisitTimestamp(a?.visit_start || a?.taken_at || a?.visit_end);
+    const tb = parseVisitTimestamp(b?.visit_start || b?.taken_at || b?.visit_end);
+    if (ta !== tb) return ta - tb;
+    return String(a?.visit_start || '').localeCompare(String(b?.visit_start || ''));
   });
 }
 
@@ -107,6 +138,8 @@ function normalizeSheetPayload(payload) {
     const list = visitsByCity.get(key) || [];
     list.push({
       ...v,
+      visit_start: normalizeDateField(v.visit_start),
+      visit_end: normalizeDateField(v.visit_end),
       photos: vPhotos,
       spots: vSpots
     });
@@ -138,7 +171,10 @@ function normalizeSheetPayload(payload) {
         (!s.spot_id && arr.findIndex((x) => x.name === s.name && x.visit_id === s.visit_id) === idx)
     );
 
-    const latestVisit = visits[visits.length - 1];
+    const datedVisits = visits.filter(
+      (v) => parseVisitTimestamp(v?.visit_start || v?.taken_at || v?.visit_end) !== Number.POSITIVE_INFINITY
+    );
+    const latestVisit = datedVisits[datedVisits.length - 1] || visits[visits.length - 1];
     const visitDates = visits.length
       ? visits
           .map((v) =>
