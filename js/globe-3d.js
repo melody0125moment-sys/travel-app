@@ -6,6 +6,23 @@ const CSS2DObject = window.CSS2DObject;
 const GLOBE_RADIUS = 100;
 const CITY_EXPAND_DISTANCE = 250;
 
+const regionNamesEn =
+  typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+    ? new Intl.DisplayNames(['en'], { type: 'region' })
+    : null;
+const regionNamesJa =
+  typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+    ? new Intl.DisplayNames(['ja'], { type: 'region' })
+    : null;
+
+function normalizeCountryName(name) {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, ' ')
+    .trim();
+}
+
 export function createGlobe({ container, onPinSelect, onCountrySelect, onResetClick }) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 1400);
@@ -88,6 +105,11 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
   globeGroup.add(countryLabelGroup);
   const countryLabels = [];
 
+  const countryOverlayGroup = new THREE.Group();
+  countryOverlayGroup.visible = false;
+  globeGroup.add(countryOverlayGroup);
+  let visitedHighlightEnabled = false;
+
   function getFeatureCenter(geometry) {
     let largestRing = [];
     let maxLen = 0;
@@ -112,6 +134,49 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     return { lat: sumLat / largestRing.length, lng: sumLng / largestRing.length };
   }
 
+  function buildVisitedNameSet(travelData) {
+    const names = new Set();
+    const codes = new Set(
+      [
+        ...(travelData?.countries || []).map((c) => c?.country_code),
+        ...(travelData?.cities || []).map((c) => c?.country_code)
+      ]
+        .map((code) => String(code || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+
+    (travelData?.countries || []).forEach((c) => {
+      [c?.country_name_en, c?.country_name, c?.country_code]
+        .map(normalizeCountryName)
+        .filter(Boolean)
+        .forEach((n) => names.add(n));
+    });
+
+    codes.forEach((code) => {
+      names.add(normalizeCountryName(code));
+      if (regionNamesEn) {
+        const en = normalizeCountryName(regionNamesEn.of(code));
+        if (en) names.add(en);
+      }
+      if (regionNamesJa) {
+        const ja = normalizeCountryName(regionNamesJa.of(code));
+        if (ja) names.add(ja);
+      }
+    });
+
+    return names;
+  }
+
+  function isVisitedCountryFeature(feature, travelData, visitedNames = null) {
+    const names = visitedNames || buildVisitedNameSet(travelData);
+    const rawName = normalizeCountryName(feature?.properties?.name);
+    if (!rawName) return false;
+    if (names.has(rawName)) return true;
+
+    const compact = rawName.replace(/\s+/g, '');
+    return names.has(compact);
+  }
+
   function buildCountryLabels(countriesGeo, travelData) {
     while (countryLabelGroup.children.length) {
       countryLabelGroup.remove(countryLabelGroup.children[0]);
@@ -119,16 +184,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     countryLabels.length = 0;
     if (!window.topojson || !countriesGeo?.features) return;
 
-    const visitedCodes = new Set([
-      ...(travelData.countries || []).map((c) => c.country_code),
-      ...(travelData.cities || []).map((c) => c.country_code)
-    ]);
-    const visitedNameSet = new Set(
-      (travelData.countries || []).flatMap((c) => [
-        (c.country_name_en || '').toLowerCase(),
-        (c.country_name || '').toLowerCase()
-      ])
-    );
+    const visitedNames = buildVisitedNameSet(travelData);
 
     countriesGeo.features.forEach((feature) => {
       const rawName = feature.properties?.name;
@@ -136,12 +192,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
       const center = getFeatureCenter(feature.geometry);
       if (!center) return;
 
-      const isVisited =
-        visitedNameSet.has(rawName.toLowerCase()) ||
-        (rawName === 'Japan' && visitedCodes.has('JP')) ||
-        (rawName === 'Thailand' && visitedCodes.has('TH')) ||
-        (rawName === 'Philippines' && visitedCodes.has('PH')) ||
-        (rawName === 'France' && visitedCodes.has('FR'));
+      const isVisited = isVisitedCountryFeature(feature, travelData, visitedNames);
 
       const el = document.createElement('div');
       el.className = `country-label ${isVisited ? 'is-visited' : ''}`;
@@ -152,6 +203,81 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
       countryLabelGroup.add(obj);
       countryLabels.push(obj);
     });
+  }
+
+  function buildCountryOverlays(countriesGeo, travelData) {
+    while (countryOverlayGroup.children.length) {
+      countryOverlayGroup.remove(countryOverlayGroup.children[0]);
+    }
+    if (!countriesGeo?.features) return;
+
+    const visitedNames = buildVisitedNameSet(travelData);
+
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const borderMat = new THREE.LineBasicMaterial({
+      color: 0x6ee7b7,
+      transparent: true,
+      opacity: 0.85
+    });
+
+    const addPolygon = (polygonCoords) => {
+      const outer = polygonCoords?.[0];
+      if (!Array.isArray(outer) || outer.length < 3) return;
+
+      const borderPts = outer.map(([lng, lat]) => latLngToVector3(lat, lng, GLOBE_RADIUS + 0.55));
+      countryOverlayGroup.add(
+        new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(borderPts), borderMat)
+      );
+
+      const contour = outer.map(([lng, lat]) => new THREE.Vector2(lng, lat));
+      const holes = (polygonCoords.slice(1) || []).map((ring) =>
+        ring.map(([lng, lat]) => new THREE.Vector2(lng, lat))
+      );
+
+      let triangles = [];
+      try {
+        triangles = THREE.ShapeUtils.triangulateShape(contour, holes);
+      } catch (_) {
+        return;
+      }
+      if (!triangles.length) return;
+
+      const allPts = [...contour, ...holes.flat()];
+      const positions = [];
+      for (const [a, b, c] of triangles) {
+        const pa = allPts[a];
+        const pb = allPts[b];
+        const pc = allPts[c];
+        if (!pa || !pb || !pc) continue;
+        const va = latLngToVector3(pa.y, pa.x, GLOBE_RADIUS + 0.35);
+        const vb = latLngToVector3(pb.y, pb.x, GLOBE_RADIUS + 0.35);
+        const vc = latLngToVector3(pc.y, pc.x, GLOBE_RADIUS + 0.35);
+        positions.push(va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z);
+      }
+      if (!positions.length) return;
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      countryOverlayGroup.add(new THREE.Mesh(geo, fillMat));
+    };
+
+    countriesGeo.features.forEach((feature) => {
+      if (!isVisitedCountryFeature(feature, travelData, visitedNames)) return;
+      const geom = feature.geometry;
+      if (geom?.type === 'Polygon') addPolygon(geom.coordinates);
+      else if (geom?.type === 'MultiPolygon') geom.coordinates.forEach(addPolygon);
+    });
+  }
+
+  function setVisitedHighlightMode(enabled) {
+    visitedHighlightEnabled = Boolean(enabled);
+    countryOverlayGroup.visible = visitedHighlightEnabled;
   }
 
   const pinGroup = new THREE.Group();
@@ -535,6 +661,12 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     const prevCountryCode = activeCountryCode ? String(activeCountryCode).toUpperCase() : null;
     activeCityKey = null;
     clearSearchPin();
+    setVisitedHighlightMode(false);
+    const badge = document.getElementById('btn-visited-countries');
+    if (badge) {
+      badge.classList.remove('is-active');
+      badge.setAttribute('aria-pressed', 'false');
+    }
     updatePinVisibility();
     cameraAnim = {
       startPos: camera.position.clone(),
@@ -640,9 +772,19 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
         const world = await res.json();
         const countriesGeo = window.topojson.feature(world, world.objects.countries);
         buildCountryLabels(countriesGeo, travelData);
+        buildCountryOverlays(countriesGeo, travelData);
       }
     } catch (_) {}
   }
 
-  return { renderPins, focusCity, focusCountry, setActiveCountry, setSearchPin, clearSearchPin, loadEarthAssets };
+  return {
+    renderPins,
+    focusCity,
+    focusCountry,
+    setActiveCountry,
+    setSearchPin,
+    clearSearchPin,
+    setVisitedHighlightMode,
+    loadEarthAssets
+  };
 }

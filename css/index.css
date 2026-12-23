@@ -791,3 +791,55 @@ body.globe-page {
   border-radius: 10px;
   background: #040814;
 }
+
+.visited-count-badge {
+  position: fixed;
+  left: 24px;
+  bottom: 24px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border-light);
+  background: var(--panel-navy);
+  color: var(--text-white);
+  backdrop-filter: blur(12px);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+
+.visited-count-badge:hover {
+  border-color: rgba(52, 211, 153, 0.7);
+}
+
+.visited-count-badge.is-active {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: #34d399;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.35);
+}
+
+.visited-count-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.visited-count-num {
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+@media (max-width: 768px) {
+  .visited-count-badge {
+    left: 12px;
+    bottom: 12px;
+    padding: 8px 13px;
+    font-size: 12px;
+  }
+
+  .visited-count-num {
+    font-size: 15px;
+  }
+}

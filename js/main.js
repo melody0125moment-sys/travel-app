@@ -9,6 +9,7 @@ let activeExternalCity = null;
 let activeCountryCode = null;
 let panelMode = 'country'; // 'country' | 'city' | 'external'
 let earthAssetsLoaded = false;
+let visitedHighlightMode = false;
 
 const lightbox = initLightbox();
 const panel = createPanel({
@@ -22,6 +23,13 @@ const globe = createGlobe({
   onPinSelect: (city) => selectCity(city, true, true),
   onCountrySelect: (country) => selectCountry(country),
   onResetClick: (prevCountryCode) => {
+    visitedHighlightMode = false;
+    const badge = document.getElementById('btn-visited-countries');
+    if (badge) {
+      badge.classList.remove('is-active');
+      badge.setAttribute('aria-pressed', 'false');
+    }
+
     const currentCity =
       (activeCityKey
         ? (travelData.cities || []).find((c) => getCityDedupKey(c) === activeCityKey)
@@ -49,6 +57,23 @@ const globe = createGlobe({
       travelData.cities?.[0];
     if (initialCity) panel.render(travelData, initialCity, { highlightCity: false, mode: 'country' });
   }
+});
+
+function updateVisitedCountryBadge(data) {
+  const codes = new Set([
+    ...(data?.countries || []).map((c) => String(c.country_code || '').toUpperCase()).filter(Boolean),
+    ...(data?.cities || []).map((c) => String(c.country_code || '').toUpperCase()).filter(Boolean)
+  ]);
+  const el = document.getElementById('sum-country-count');
+  if (el) el.textContent = String(codes.size);
+}
+
+document.getElementById('btn-visited-countries')?.addEventListener('click', (e) => {
+  visitedHighlightMode = !visitedHighlightMode;
+  const btn = e.currentTarget;
+  btn.classList.toggle('is-active', visitedHighlightMode);
+  btn.setAttribute('aria-pressed', String(visitedHighlightMode));
+  globe.setVisitedHighlightMode?.(visitedHighlightMode);
 });
 
 function selectCity(city, shouldFocus = true, highlightCity = true) {
@@ -503,6 +528,7 @@ function clearReturnQueryParams() {
 
 function applyTravelData(nextData, { isBackground = false } = {}) {
   travelData = nextData;
+  updateVisitedCountryBadge(travelData);
   globe.renderPins(travelData.cities, travelData.countries);
 
   if (panelMode === 'external' && activeExternalCity) {
