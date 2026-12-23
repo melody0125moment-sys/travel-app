@@ -399,7 +399,7 @@ function initSpotSearchUI() {
   });
 }
 
-// 画像読み込み（縦横比維持で縮小＋圧縮）
+// 画像読み込み（GAS送信向けに軽量化）
 async function readImageFile(file, spotId = '') {
   let gps = null;
   if (window.exifr?.gps) {
@@ -410,7 +410,7 @@ async function readImageFile(file, spotId = '') {
 
   const caption = file.name.replace(/\.[^.]+$/, '');
   const bitmap = await createImageBitmap(file);
-  const maxSide = 960;
+  const maxSide = 800;
   const longest = Math.max(bitmap.width, bitmap.height);
   const scale = longest > maxSide ? maxSide / longest : 1;
 
@@ -420,7 +420,7 @@ async function readImageFile(file, spotId = '') {
   const ctx = canvas.getContext('2d');
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 
-  const dataUrl = canvas.toDataURL('image/webp', 0.72);
+  const dataUrl = canvas.toDataURL('image/webp', 0.65);
 
   return { url: dataUrl, caption, spot_id: spotId, gps };
 }
@@ -706,7 +706,6 @@ form?.addEventListener('submit', async (e) => {
 
   if (GAS_API_URL) {
     try {
-      setStatus(`「${cityName}」をGoogle Driveとシートへ保存中...`);
       const visitId = `v_${Date.now()}`;
       const sheetPhotos = state.photos
         .filter((p) => p.url)
@@ -718,42 +717,53 @@ form?.addEventListener('submit', async (e) => {
           taken_at: visitStart || ''
         }));
 
+      setStatus(`「${cityName}」をシートへ送信中（写真${sheetPhotos.length}枚）...`);
+
+      const payload = JSON.stringify({
+        country: {
+          country_code: countryCode,
+          country_name: countryName || countryCode,
+          country_name_en: countryNameEn,
+          region: countryEntry.region,
+          memo: '',
+          lat: '',
+          lng: ''
+        },
+        city: {
+          city_id: cityId,
+          country_code: countryCode,
+          city_name: cityName,
+          city_name_en: cityNameEn || cityName,
+          lat,
+          lng,
+          place_type: placeType
+        },
+        visit: {
+          visit_id: visitId,
+          visit_start: visitStart,
+          visit_end: visitEnd,
+          companions: companionsText,
+          highlights: '',
+          summary: cityEntry.summary
+        },
+        spots: cityEntry.spots,
+        photos: sheetPhotos
+      });
+
       console.log('POST photos count:', sheetPhotos.length, sheetPhotos.map((p) => ({ spot_id: p.spot_id, len: p.url.length })));
 
-      await fetch(GAS_API_URL, {
+      const useKeepalive = new Blob([payload]).size < 60000;
+      const fetchPromise = fetch(GAS_API_URL, {
         method: 'POST',
         mode: 'no-cors',
-        body: JSON.stringify({
-          country: {
-            country_code: countryCode,
-            country_name: countryName || countryCode,
-            country_name_en: countryNameEn,
-            region: countryEntry.region,
-            memo: '',
-            lat: '',
-            lng: ''
-          },
-          city: {
-            city_id: cityId,
-            country_code: countryCode,
-            city_name: cityName,
-            city_name_en: cityNameEn || cityName,
-            lat,
-            lng,
-            place_type: placeType
-          },
-          visit: {
-            visit_id: visitId,
-            visit_start: visitStart,
-            visit_end: visitEnd,
-            companions: companionsText,
-            highlights: '',
-            summary: cityEntry.summary
-          },
-          spots: cityEntry.spots,
-          photos: sheetPhotos
-        })
+        keepalive: useKeepalive,
+        body: payload
       });
+
+      await Promise.race([
+        fetchPromise,
+        new Promise((resolve) => window.setTimeout(resolve, 6000))
+      ]);
     } catch (err) {
       console.warn('GAS送信スキップ/失敗:', err);
       if (submitBtn) {
