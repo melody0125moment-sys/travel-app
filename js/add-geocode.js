@@ -9,6 +9,20 @@ import {
 
 export { REGION_BY_COUNTRY, classifyPlaceType, resolvePlaceType } from './add-places.js';
 
+const hasCjk = (s) => /[\u3000-\u9fff]/.test(String(s || ''));
+
+const getIntlRegionName = (cc, locales) => {
+  const code = String(cc || '').trim().toUpperCase();
+  if (!code || typeof Intl === 'undefined' || typeof Intl.DisplayNames !== 'function') return '';
+  try {
+    const dn = new Intl.DisplayNames(locales, { type: 'region' });
+    const name = dn.of(code);
+    return name && name.toUpperCase() !== code ? name : '';
+  } catch (_) {
+    return '';
+  }
+};
+
 const pickName = (item, addr, langs) => {
   const nd = item?.namedetails || {};
   for (const l of langs) if (nd[`name:${l}`]?.trim()) return nd[`name:${l}`].trim();
@@ -76,13 +90,24 @@ export async function applyCandidateToForm(form, item) {
 
   const jaAddr = revJa?.address || {};
   const enAddr = revEn?.address || {};
-  const revCountryJa = revJa?.namedetails?.['name:ja'] || jaAddr.country || '';
-  const countryJa = COUNTRY_NAME_JA[cc] || (revCountryJa && revCountryJa !== nameJa ? revCountryJa : '') || cc;
-  const stateJa = String(jaAddr.state || jaAddr.region || addr.state || '').trim();
+  const jaNd = revJa?.namedetails || {};
+  const revCountryJa = jaNd['name:ja'] || jaAddr.country || '';
+  const countryJa =
+    (revCountryJa && revCountryJa !== nameJa ? revCountryJa : '') ||
+    getIntlRegionName(cc, ['ja']) ||
+    COUNTRY_NAME_JA[cc] ||
+    cc;
+
   const stateEn = String(enAddr.state || enAddr.region || revEn?.namedetails?.['name:en'] || '').trim();
+  const rawStateJa = String(jaAddr.state || jaAddr.region || addr.state || '').trim();
+  const stateJa = hasCjk(rawStateJa) ? rawStateJa : '';
 
   document.getElementById('country_name').value = countryJa;
-  document.getElementById('country_name_en').value = COUNTRY_NAME_EN[cc] || enAddr.country || '';
+  document.getElementById('country_name_en').value =
+    enAddr.country ||
+    getIntlRegionName(cc, ['en']) ||
+    COUNTRY_NAME_EN[cc] ||
+    '';
   document.getElementById('city_name').value = nameJa;
   document.getElementById('city_name_en').value = nameEn;
   document.getElementById('state').value = stateJa;
@@ -131,15 +156,28 @@ export function initQueryPrefill(form, geocodeInput) {
   if (geocodeInput && !geocodeInput.value && (cityName || cityNameEn)) geocodeInput.value = cityName || cityNameEn;
 
   const cc = (params.get('country_code') || '').trim().toUpperCase();
+  const paramCountryEn = (params.get('country_name_en') || '').trim();
   const enCountryEl = document.getElementById('country_name_en');
-  if (enCountryEl && (!enCountryEl.value || /[\u3000-\u9fff]/.test(enCountryEl.value))) {
-    enCountryEl.value = COUNTRY_NAME_EN[cc] || '';
+  if (enCountryEl && (!enCountryEl.value || hasCjk(enCountryEl.value))) {
+    enCountryEl.value =
+      (paramCountryEn && !hasCjk(paramCountryEn) ? paramCountryEn : '') ||
+      getIntlRegionName(cc, ['en']) ||
+      COUNTRY_NAME_EN[cc] ||
+      '';
   }
+
+  const jaCountryEl = document.getElementById('country_name');
+  if (jaCountryEl && !jaCountryEl.value.trim() && cc) {
+    jaCountryEl.value = getIntlRegionName(cc, ['ja']) || COUNTRY_NAME_JA[cc] || cc;
+  }
+
   const enCityEl = document.getElementById('city_name_en');
-  if (enCityEl && /[\u3000-\u9fff]/.test(enCityEl.value)) enCityEl.value = '';
+  if (enCityEl && hasCjk(enCityEl.value)) enCityEl.value = '';
 
   const regionEl = document.getElementById('region');
-  if (regionEl && (!params.get('region') || !regionEl.value)) regionEl.value = REGION_BY_COUNTRY[cc] || '';
+  if (regionEl && (!params.get('region') || !regionEl.value) && REGION_BY_COUNTRY[cc]) {
+    regionEl.value = REGION_BY_COUNTRY[cc];
+  }
 
   const placeType = (params.get('place_type') || '').trim().toLowerCase();
   if (placeType === 'island' || placeType === 'city') {
@@ -165,10 +203,14 @@ export function initQueryPrefill(form, geocodeInput) {
       (stateEnEl && !stateEnEl.value))
   ) {
     void (async () => {
-      const revEn = await fetchRev(latNum, lngNum, 'en');
+      const [revJa, revEn] = await Promise.all([
+        fetchRev(latNum, lngNum, 'ja'),
+        fetchRev(latNum, lngNum, 'en')
+      ]);
+      const jaAddr = revJa?.address || {};
       const enAddr = revEn?.address || {};
       if (enCountryEl && !enCountryEl.value) {
-        enCountryEl.value = COUNTRY_NAME_EN[cc] || enAddr.country || '';
+        enCountryEl.value = enAddr.country || getIntlRegionName(cc, ['en']) || COUNTRY_NAME_EN[cc] || '';
       }
       if (enCityEl && !enCityEl.value) {
         const revCityEn =
@@ -187,9 +229,12 @@ export function initQueryPrefill(form, geocodeInput) {
         stateEnEl.value = revStateEn;
         form.dataset.stateEn = revStateEn;
       }
-      if (stateEl && !stateEl.value && revStateEn) {
-        stateEl.value = revStateEn;
-        form.dataset.state = revStateEn;
+      const revStateJa = String(
+        jaAddr.state || jaAddr.region || revJa?.namedetails?.['state:ja'] || ''
+      ).trim();
+      if (stateEl && !stateEl.value && hasCjk(revStateJa)) {
+        stateEl.value = revStateJa;
+        form.dataset.state = revStateJa;
       }
     })();
   }

@@ -429,6 +429,24 @@ export function createPanel({ onOpenLightbox, onSelectCity, cityPageBase = 'html
     return `${cityPageBase}?${params.toString()}`;
   };
 
+  const buildAddCountryUrl = (country) => {
+    const params = new URLSearchParams();
+    const cc = String(country?.country_code || '').trim().toUpperCase();
+    const countryName = String(country?.country_name || cc || '').trim();
+    const countryNameEn = String(country?.country_name_en || '').trim();
+    const region = String(country?.region || '').trim();
+    const hasCjk = (s) => /[\u3000-\u9fff]/.test(String(s || ''));
+    const safeCountryEn = hasCjk(countryNameEn) ? '' : countryNameEn;
+    const safeRegion = region && region !== 'WORLD' ? region : '';
+
+    if (cc) params.set('country_code', cc);
+    if (countryName) params.set('country_name', countryName);
+    if (safeCountryEn) params.set('country_name_en', safeCountryEn);
+    if (safeRegion) params.set('region', safeRegion);
+    params.set('autofill', '1');
+    return `${addPageBase}?${params.toString()}`;
+  };
+
   const buildAddPlaceUrl = (city, country) => {
     const params = new URLSearchParams();
     const cc = String(city?.country_code || country?.country_code || '').trim().toUpperCase();
@@ -485,7 +503,8 @@ export function createPanel({ onOpenLightbox, onSelectCity, cityPageBase = 'html
     }
 
     renderCountryPanel({
-      travelData, country, city, countryCities, highlightCity, buildCityDetailUrl, buildVisitDetailUrl,
+      travelData, country, city, countryCities, highlightCity,
+      buildCityDetailUrl, buildAddCountryUrl, buildVisitDetailUrl,
       onSelectCity: (picked) => {
         if (typeof onSelectCity === 'function') onSelectCity(picked);
         else render(travelData, picked, { highlightCity: true, mode: 'city' });

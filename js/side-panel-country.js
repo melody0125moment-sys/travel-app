@@ -55,7 +55,17 @@ function renderCityMenu(countryCities, activeCity, { buildCityDetailUrl, onSelec
   });
 }
 
-export function renderCountryPanel({ travelData, country, city, countryCities, highlightCity, buildCityDetailUrl, buildVisitDetailUrl, onSelectCity }) {
+export function renderCountryPanel({
+  travelData,
+  country,
+  city,
+  countryCities,
+  highlightCity,
+  buildCityDetailUrl,
+  buildAddCountryUrl,
+  buildVisitDetailUrl,
+  onSelectCity
+}) {
   const badgeEl = document.getElementById('country-region-badge');
   const subEnEl = document.getElementById('country-sub-en');
   const memoEl = document.getElementById('country-memo');
@@ -87,6 +97,8 @@ export function renderCountryPanel({ travelData, country, city, countryCities, h
     visits: getSortedCountryVisits(countryCities),
     showCityName: true,
     buildVisitUrl: buildVisitDetailUrl,
+    addUrl: buildAddCountryUrl ? buildAddCountryUrl(country) : '',
+    addLabel: '+ 記録を追加',
     placement: 'after-cities',
     visible: true
   });
