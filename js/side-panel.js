@@ -665,11 +665,8 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     if (visitBadge) visitBadge.style.display = 'none';
 
     if (memoEl) {
-      memoEl.style.display = '';
-      memoEl.style.marginTop = '14px';
-      memoEl.style.marginBottom = '18px';
-      memoEl.style.lineHeight = '1.65';
-      memoEl.textContent = country.memo || '';
+      memoEl.textContent = '';
+      memoEl.style.display = 'none';
     }
 
     setVisitedCitiesSectionVisible(true, countryCities);

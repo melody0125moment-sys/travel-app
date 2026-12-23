@@ -84,7 +84,7 @@ function getSortedVisits(city) {
 }
 
 function hideSummaryMetaLines() {
-  ['city-visit-dates', 'city-companions', 'city-highlights'].forEach((id) => {
+  ['city-visit-dates', 'city-companions', 'city-highlights', 'city-summary'].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
     el.textContent = '';
@@ -116,11 +116,11 @@ function groupSpotsByType(spots) {
   return Array.from(map.values());
 }
 
-function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 72, minWidth = 96) {
+function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth = 72) {
   const grid = document.createElement('div');
   grid.style.display = 'grid';
   grid.style.gridTemplateColumns = `repeat(auto-fill, minmax(${minWidth}px, 1fr))`;
-  grid.style.gap = '8px';
+  grid.style.gap = '6px';
 
   (photos || []).forEach((p) => {
     const card = document.createElement('div');
@@ -128,7 +128,7 @@ function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 72, minWidth 
     card.style.margin = '0';
     card.style.cursor = 'pointer';
     card.style.overflow = 'hidden';
-    card.style.borderRadius = '8px';
+    card.style.borderRadius = '6px';
 
     const img = document.createElement('img');
     img.src = p.url;
@@ -144,8 +144,8 @@ function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 72, minWidth 
       const cap = document.createElement('div');
       cap.className = 'photo-caption';
       cap.textContent = p.caption;
-      cap.style.fontSize = '11px';
-      cap.style.padding = '3px 6px';
+      cap.style.fontSize = '10px';
+      cap.style.padding = '2px 5px';
       cap.style.whiteSpace = 'nowrap';
       cap.style.overflow = 'hidden';
       cap.style.textOverflow = 'ellipsis';
@@ -257,16 +257,25 @@ function renderVisitTimeline(city, visits) {
     summary.appendChild(badge);
     summary.appendChild(dateEl);
 
-    companions.forEach((name) => {
-      const chip = document.createElement('span');
-      chip.textContent = name;
-      chip.style.fontSize = '11px';
-      chip.style.padding = '2px 8px';
-      chip.style.borderRadius = '999px';
-      chip.style.background = 'rgba(148, 163, 184, 0.14)';
-      chip.style.color = '#cbd5e1';
-      summary.appendChild(chip);
-    });
+    if (companions.length) {
+      const compLabel = document.createElement('span');
+      compLabel.textContent = '　同行者：';
+      compLabel.style.fontSize = '11px';
+      compLabel.style.color = '#94a3b8';
+      compLabel.style.marginLeft = '2px';
+      summary.appendChild(compLabel);
+
+      companions.forEach((name) => {
+        const chip = document.createElement('span');
+        chip.textContent = name;
+        chip.style.fontSize = '11px';
+        chip.style.padding = '2px 8px';
+        chip.style.borderRadius = '999px';
+        chip.style.background = 'rgba(148, 163, 184, 0.14)';
+        chip.style.color = '#cbd5e1';
+        summary.appendChild(chip);
+      });
+    }
 
     const toggleBtn = document.createElement('span');
     toggleBtn.textContent = '開く ▾';
@@ -284,41 +293,16 @@ function renderVisitTimeline(city, visits) {
 
     details.appendChild(summary);
 
-    // 開いた中身
+    // 開いた中身（同行者行はヘッダに集約済みのため非表示）
     const body = document.createElement('div');
     body.style.padding = '10px 14px 14px';
     body.style.borderTop = '1px solid rgba(148, 163, 184, 0.14)';
 
-    if (companions.length) {
-      const compRow = document.createElement('div');
-      compRow.style.display = 'flex';
-      compRow.style.alignItems = 'center';
-      compRow.style.gap = '6px';
-      compRow.style.flexWrap = 'wrap';
-
-      const label = document.createElement('span');
-      label.textContent = '同行者';
-      label.style.fontSize = '11px';
-      label.style.color = '#94a3b8';
-      compRow.appendChild(label);
-
-      companions.forEach((name) => {
-        const tag = document.createElement('span');
-        tag.textContent = name;
-        tag.style.fontSize = '12px';
-        tag.style.padding = '2px 9px';
-        tag.style.borderRadius = '6px';
-        tag.style.background = 'rgba(79, 119, 93, 0.18)';
-        tag.style.border = '1px solid rgba(79, 119, 93, 0.35)';
-        compRow.appendChild(tag);
-      });
-      body.appendChild(compRow);
-    }
-
     if (v.summary) {
       const p = document.createElement('p');
       p.className = 'meta-item';
-      p.style.margin = '8px 0 0';
+      p.style.margin = '0';
+      p.style.fontSize = '13px';
       p.textContent = v.summary;
       body.appendChild(p);
     }
@@ -326,7 +310,7 @@ function renderVisitTimeline(city, visits) {
     // 種別ごとの開閉（世界遺産（〇件）、観光スポット（〇件）…）
     if (spotGroups.length) {
       const groupsWrap = document.createElement('div');
-      groupsWrap.style.marginTop = '12px';
+      groupsWrap.style.marginTop = v.summary ? '12px' : '0';
       groupsWrap.style.display = 'flex';
       groupsWrap.style.flexDirection = 'column';
       groupsWrap.style.gap = '6px';
@@ -373,7 +357,7 @@ function renderVisitTimeline(city, visits) {
 
           const sPhotos = Array.isArray(s.photos) ? s.photos : [];
           if (sPhotos.length) {
-            const grid = createCompactPhotoGrid(sPhotos, s.name, 72, 96);
+            const grid = createCompactPhotoGrid(sPhotos, s.name, 52, 72);
             grid.style.marginTop = '6px';
             spotBox.appendChild(grid);
           }
@@ -396,7 +380,7 @@ function renderVisitTimeline(city, visits) {
       label.textContent = 'CITY PHOTOS';
       body.appendChild(label);
 
-      const grid = createCompactPhotoGrid(unlinkedPhotos, city.city_name, 72, 96);
+      const grid = createCompactPhotoGrid(unlinkedPhotos, city.city_name, 52, 72);
       grid.style.marginTop = '8px';
       body.appendChild(grid);
     }
@@ -472,7 +456,6 @@ async function init() {
   document.getElementById('city-photo-count').textContent = `${(city.photos || []).length}枚`;
 
   hideSummaryMetaLines();
-  document.getElementById('city-summary').textContent = latestVisit?.summary || city.summary || '';
 
   renderVisitTimeline(city, visits);
   renderSpots(city.spots || []);
