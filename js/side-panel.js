@@ -1,5 +1,22 @@
 import { getCityDedupKey, getUniqueCountryCities } from './travel-data.js';
 
+const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
+
+function formatStateLabel(place) {
+  const cc = String(place?.country_code || '').toUpperCase();
+  if (!STATE_LABEL_COUNTRIES.has(cc)) return '';
+  const ja = String(place?.state || '').trim();
+  const en = String(place?.state_en || '').trim();
+  if (ja && en && ja !== en) return `${ja} (${en})`;
+  return ja || en;
+}
+
+function formatStateLabelEn(place) {
+  const cc = String(place?.country_code || '').toUpperCase();
+  if (!STATE_LABEL_COUNTRIES.has(cc)) return '';
+  return String(place?.state_en || place?.state || '').trim();
+}
+
 function isIslandPlace(place) {
   const kind = String(place?.place_type || '').trim().toLowerCase();
   if (kind === 'island' || kind === '島') return true;
@@ -131,6 +148,8 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     if (country?.country_name) params.set('country_name', country.country_name);
     if (country?.country_name_en) params.set('country_name_en', country.country_name_en);
     if (country?.region) params.set('region', country.region);
+    if (city?.state) params.set('state', city.state);
+    if (city?.state_en) params.set('state_en', city.state_en);
     if (city?.city_name) params.set('city_name', city.city_name);
     if (city?.city_name_en) params.set('city_name_en', city.city_name_en);
     if (Number.isFinite(Number(city?.lat))) params.set('lat', String(city.lat));
@@ -536,9 +555,9 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       const subSpan = document.createElement('span');
       subSpan.className = 'city-menu-sub';
       const kindLabel = isIslandPlace(c) ? '島' : '都市';
-      subSpan.textContent = c.city_name_en
-        ? `${c.city_name_en} · ${kindLabel}`
-        : `${kindLabel} · ${c.visit_count || 1}回`;
+      const stateLabel = formatStateLabel(c);
+      const subParts = [c.city_name_en, stateLabel, kindLabel].filter(Boolean);
+      subSpan.textContent = subParts.length ? subParts.join(' · ') : `${kindLabel} · ${c.visit_count || 1}回`;
 
       link.appendChild(nameSpan);
       link.appendChild(subSpan);
@@ -584,13 +603,19 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       const unvisited = isUnvisitedPlace(city);
       const visitCount = Number(city.visit_count) || 0;
       const countryLabel = country.country_name || country.country_code;
-      const kindLabel = isIslandPlace(city) ? '島' : '都市';
+      const countryLabelEn = country.country_name_en || country.country_code;
+      const stateLabelEn = formatStateLabelEn(city);
 
       if (badgeEl) {
-        badgeEl.textContent = `${country.region || 'WORLD'} / ${countryLabel} · ${kindLabel}`;
+        const badgeParts = [country.region || 'WORLD', countryLabelEn, stateLabelEn].filter(Boolean);
+        badgeEl.textContent = badgeParts.join(' / ');
       }
       document.getElementById('country-name').textContent = city.city_name;
-      if (subEnEl) subEnEl.textContent = city.city_name_en || country.country_name_en || '';
+      if (subEnEl) {
+        const cityEn = String(city.city_name_en || '').trim();
+        subEnEl.textContent = cityEn;
+        subEnEl.style.display = cityEn ? '' : 'none';
+      }
 
       if (actionBar) {
         actionBar.style.display = 'flex';
@@ -631,7 +656,10 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
 
     if (badgeEl) badgeEl.textContent = country.region || 'WORLD';
     document.getElementById('country-name').textContent = country.country_name;
-    if (subEnEl) subEnEl.textContent = country.country_name_en || '';
+    if (subEnEl) {
+      subEnEl.style.display = '';
+      subEnEl.textContent = country.country_name_en || '';
+    }
 
     if (actionBar) actionBar.style.display = 'none';
     if (visitBadge) visitBadge.style.display = 'none';

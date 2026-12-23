@@ -21,33 +21,55 @@
   margin: 0;
 }
 
+.city-detail-page .badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 4px 10px;
+  margin-bottom: 10px;
+  font-size: 11px;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+}
+
 .city-detail-page .add-page-wrap {
   max-width: 960px;
   margin: 0 auto;
   padding: 84px 24px 64px;
 }
 
+.city-detail-page .location-header #city-country-badge,
+.city-detail-page .location-header [class*="badge"] {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
 .city-detail-page .location-header h2 {
-  font-size: 24px;
-  margin-bottom: 2px;
+  font-size: 26px;
+  line-height: 1.3;
+  margin-top: 2px;
+  margin-bottom: 6px;
 }
 
 .city-detail-page .sub-en {
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--accent-ice);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .city-detail-page .coords {
   font-size: 11px;
+  line-height: 1.5;
   color: var(--text-muted);
 }
 
 .city-detail-page .stats-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin: 16px 0;
+  gap: 12px;
+  margin: 20px 0 24px;
 }
 
 .city-detail-page .stat-card {

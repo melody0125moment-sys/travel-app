@@ -10,8 +10,15 @@ const SPOT_LABELS = {
 };
 
 const SOLO_WORDS = new Set(['ひとり', '一人', 'ひとり旅', '一人旅', 'ソロ']);
+const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
 
 const lightbox = initLightbox();
+
+function formatStateLabelEn(place, country) {
+  const cc = String(place?.country_code || country?.country_code || '').toUpperCase();
+  if (!STATE_LABEL_COUNTRIES.has(cc)) return '';
+  return String(place?.state_en || place?.state || '').trim();
+}
 
 function formatDateLabel(raw) {
   if (!raw) return '';
@@ -450,13 +457,16 @@ async function init() {
   const latestVisit = datedVisits[datedVisits.length - 1] || visits[visits.length - 1];
 
   const country = (travelData.countries || []).find((c) => c.country_code === city.country_code);
+  const countryEn = country?.country_name_en || city.country_code || '';
+  const stateEn = formatStateLabelEn(city, country);
+  const badgeParts = [country?.region, countryEn, stateEn].filter(Boolean);
+
   document.title = `${city.city_name} - Voyage Log`;
-  document.getElementById('city-country-badge').textContent = country
-    ? `${country.country_name} / ${country.country_name_en || ''}`
+  document.getElementById('city-country-badge').textContent = badgeParts.length
+    ? badgeParts.join(' / ')
     : city.country_code;
   document.getElementById('city-name').textContent = city.city_name;
-  document.getElementById('city-sub-en').textContent =
-    `${city.city_name_en || ''}${country?.country_name_en ? `, ${country.country_name_en}` : ''}`;
+  document.getElementById('city-sub-en').textContent = city.city_name_en || '';
   document.getElementById('city-coords').textContent = `${Number(city.lat).toFixed(4)}° N, ${Number(city.lng).toFixed(4)}° E`;
   document.getElementById('city-visits').textContent = `${visitCount}回`;
   document.getElementById('city-photo-count').textContent = `${(city.photos || []).length}枚`;

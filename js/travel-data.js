@@ -6,7 +6,9 @@ export const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHu
 
 export function getCityDedupKey(city) {
   const name = (city.city_name_en || city.city_name || '').trim().toLowerCase();
-  return `${city.country_code || ''}__${name}`;
+  const kind = (city.place_type || 'city').trim().toLowerCase();
+  const statePart = String(city.state || '').trim().toLowerCase();
+  return `${city.country_code || ''}__${kind}__${name}__${statePart}`;
 }
 
 export function getUniqueCountryCities(travelData, countryCode) {
@@ -60,6 +62,12 @@ function sortVisitsChronologically(visits) {
     if (ta !== tb) return ta - tb;
     return String(a?.visit_start || '').localeCompare(String(b?.visit_start || ''));
   });
+}
+
+function normalizePlaceTypeValue(raw) {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'island' || val === '島') return 'island';
+  return 'city';
 }
 
 function normalizeSheetPayload(payload) {
@@ -188,6 +196,8 @@ function normalizeSheetPayload(payload) {
 
     return {
       ...c,
+      place_type: normalizePlaceTypeValue(c.place_type),
+      state: String(c.state || '').trim(),
       lat: Number(c.lat) || 0,
       lng: Number(c.lng) || 0,
       visits,
@@ -253,6 +263,8 @@ export function mergeSavedData(baseData) {
         const visits = sortVisitsChronologically(c.visits || []);
         cityMap.set(key, {
           ...c,
+          place_type: normalizePlaceTypeValue(c.place_type),
+          state: String(c.state || '').trim(),
           visits,
           visit_count: visits.length > 0 ? visits.length : c.visit_count || 0
         });
@@ -286,6 +298,8 @@ export function mergeSavedData(baseData) {
       cityMap.set(key, {
         ...prev,
         ...c,
+        place_type: normalizePlaceTypeValue(c.place_type || prev.place_type),
+        state: String(c.state || prev.state || '').trim(),
         visits: mergedVisits,
         visit_count:
           mergedVisits.length > 0

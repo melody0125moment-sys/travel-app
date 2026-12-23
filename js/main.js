@@ -60,6 +60,15 @@ let searchTimer = null;
 let searchSeq = 0;
 let searchAbort = null;
 
+const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
+
+function formatStateLabel(countryCode, state) {
+  const cc = String(countryCode || '').toUpperCase();
+  const s = String(state || '').trim();
+  if (!s || !STATE_LABEL_COUNTRIES.has(cc)) return '';
+  return s;
+}
+
 const KNOWN_ISLAND_PATTERNS = [
   /島$/,
   /諸島$/,
@@ -115,9 +124,11 @@ function appendSearchGroupHeading(text, extraClass = '') {
 function focusExternalPlace(place) {
   const isCountry = place.category === 'country';
   const kind = isCountry ? 'country' : detectPlaceKind(place);
+  const stateLabel = formatStateLabel(place.country_code, place.state);
   const virtualCity = {
     city_id: '',
     country_code: place.country_code || '',
+    state: place.state || '',
     city_name: place.label,
     city_name_en: place.label,
     lat: place.lat,
@@ -127,7 +138,7 @@ function focusExternalPlace(place) {
     visit_dates: '',
     companions: '',
     highlights: '',
-    summary: place.country_name ? `${place.country_name}（未訪問）` : '未訪問の地名',
+    summary: [place.country_name, stateLabel, '未訪問'].filter(Boolean).join(' · '),
     photos: [],
     spots: [],
     visits: []
@@ -230,7 +241,11 @@ async function fetchExternalPlaces(query, signal) {
             label: `${primary} ${addr.island || ''} ${addr.archipelago || ''}`
           });
       const typeLabel = kind === 'island' ? '島' : '都市';
-      const subParts = [addr.country, isCountry ? null : typeLabel, '未訪問'].filter(Boolean);
+      const countryCode = String(addr.country_code || '').toUpperCase();
+      const stateLabel = formatStateLabel(countryCode, addr.state);
+      const subParts = [addr.country, stateLabel, isCountry ? null : typeLabel, '未訪問'].filter(
+        Boolean
+      );
       return {
         isExternal: true,
         category: isCountry ? 'country' : 'place',
@@ -239,9 +254,10 @@ async function fetchExternalPlaces(query, signal) {
         placeType: kind,
         addresstype: r.addresstype,
         type: r.type,
+        state: addr.state || '',
         lat: Number(r.lat),
         lng: Number(r.lon),
-        country_code: String(addr.country_code || '').toUpperCase(),
+        country_code: countryCode,
         country_name: addr.country || ''
       };
     })
@@ -265,7 +281,8 @@ function renderExternalResults(places, seq) {
   for (const place of places) {
     if (isVisitedCountryMatch(place, visitedCountries)) continue;
     if (isVisitedCityOrIslandMatch(place, visitedCities)) continue;
-    const k = `${place.category}__${place.country_code}__${normalizePlaceName(place.label)}`;
+    const stateKey = formatStateLabel(place.country_code, place.state).toLowerCase();
+    const k = `${place.category}__${place.country_code}__${stateKey}__${normalizePlaceName(place.label)}`;
     if (seenKeys.has(k)) continue;
     seenKeys.add(k);
     deduped.push(place);
@@ -338,6 +355,7 @@ searchInput?.addEventListener('input', () => {
     return (
       (city.city_name || '').toLowerCase().includes(q) ||
       (city.city_name_en || '').toLowerCase().includes(q) ||
+      (city.state || '').toLowerCase().includes(q) ||
       (country?.country_name || '').toLowerCase().includes(q) ||
       (country?.country_name_en || '').toLowerCase().includes(q)
     );
@@ -376,7 +394,8 @@ searchInput?.addEventListener('input', () => {
         (c) => c.country_code === city.country_code
       );
       const typeLabel = detectPlaceKind(city) === 'island' ? '島' : '都市';
-      const enLabel = [city.city_name_en, country?.country_name_en, typeLabel]
+      const stateLabel = formatStateLabel(city.country_code, city.state);
+      const enLabel = [city.city_name_en, stateLabel, country?.country_name_en, typeLabel]
         .filter(Boolean)
         .join(' · ');
       const li = document.createElement('li');

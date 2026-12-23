@@ -25,6 +25,30 @@ const REGION_BY_COUNTRY = {
   NZ: 'OCEANIA'
 };
 
+const COUNTRY_NAME_EN = {
+  JP: 'Japan',
+  KR: 'South Korea',
+  CN: 'China',
+  TW: 'Taiwan',
+  TH: 'Thailand',
+  PH: 'Philippines',
+  VN: 'Vietnam',
+  ID: 'Indonesia',
+  MY: 'Malaysia',
+  SG: 'Singapore',
+  IN: 'India',
+  FR: 'France',
+  IT: 'Italy',
+  ES: 'Spain',
+  GB: 'United Kingdom',
+  CH: 'Switzerland',
+  DE: 'Germany',
+  US: 'United States',
+  CA: 'Canada',
+  AU: 'Australia',
+  NZ: 'New Zealand'
+};
+
 const SPOT_TYPE_LABELS = {
   world_heritage: '世界遺産',
   landmark: '観光スポット',
@@ -51,7 +75,8 @@ function setStatus(text, isError = false) {
 function getCityDedupKey(city) {
   const name = (city.city_name_en || city.city_name || '').trim().toLowerCase();
   const kind = (city.place_type || 'city').trim().toLowerCase();
-  return `${city.country_code || ''}__${kind}__${name}`;
+  const statePart = String(city.state_en || city.state || '').trim().toLowerCase();
+  return `${city.country_code || ''}__${kind}__${name}__${statePart}`;
 }
 
 function loadStorage() {
@@ -250,8 +275,8 @@ function resolvePlaceType(fd, cityName, cityNameEn) {
   return 'city';
 }
 
-async function fetchNominatim(query) {
-  const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1&accept-language=ja,en&limit=6&q=${encodeURIComponent(query)}`;
+async function fetchNominatim(query, lang = 'ja,en') {
+  const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1&accept-language=${encodeURIComponent(lang)}&limit=6&q=${encodeURIComponent(query)}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
   return res.json();
@@ -276,6 +301,7 @@ async function fetchPhoton(query) {
       address: {
         country: p.country || '',
         country_code: p.countrycode || '',
+        state: p.state || '',
         island: p.osm_value === 'island' ? p.name : '',
         city: p.city || ''
       }
@@ -287,7 +313,7 @@ async function searchPlaces(rawQuery) {
   const q = rawQuery.trim();
   if (!q) return [];
   try {
-    const items = await fetchNominatim(q);
+    const items = await fetchNominatim(q, 'ja,en');
     if (items.length) return items;
   } catch (err) {
     console.warn('Nominatim fallback:', err);
@@ -295,7 +321,18 @@ async function searchPlaces(rawQuery) {
   return fetchPhoton(q);
 }
 
-function applyCandidateToForm(item) {
+async function fetchEnglishAddressByCoords(lat, lng) {
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&namedetails=1&accept-language=en&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) {
+    return null;
+  }
+}
+
+async function applyCandidateToForm(item) {
   const addr = item.address || {};
   const cc = (addr.country_code || '').toUpperCase();
   const placeType = classifyPlaceType(item);
@@ -311,19 +348,101 @@ function applyCandidateToForm(item) {
   const regionEl = document.getElementById('region');
   if (regionEl && REGION_BY_COUNTRY[cc]) regionEl.value = REGION_BY_COUNTRY[cc];
 
-  document.getElementById('country_name').value = addr.country || '';
-  document.getElementById('country_name_en').value = item.namedetails?.['name:en'] || addr.country || '';
-  document.getElementById('city_name').value = primaryName;
-  document.getElementById('city_name_en').value =
+  const countryNameJa = addr.country || '';
+  const countryNameEn = COUNTRY_NAME_EN[cc] || '';
+
+  const stateJa = String(addr.state || '').trim();
+  let stateEn = '';
+
+  const cityNameEnBase =
     item.namedetails?.['name:en'] || addr.island || addr.city || primaryName;
-  document.getElementById('lat').value = Number(item.lat).toFixed(6);
-  document.getElementById('lng').value = Number(item.lon).toFixed(6);
+
+  document.getElementById('country_name').value = countryNameJa;
+  document.getElementById('country_name_en').value = countryNameEn;
+  document.getElementById('city_name').value = primaryName;
+  document.getElementById('city_name_en').value = cityNameEnBase;
+
+  const stateEl = document.getElementById('state');
+  const stateEnEl = document.getElementById('state_en');
+  if (stateEl) stateEl.value = stateJa;
+  if (stateEnEl) stateEnEl.value = stateEn;
+  if (form) {
+    form.dataset.state = stateJa;
+    form.dataset.stateEn = stateEn;
+  }
+
+  const latNum = Number(item.lat);
+  const lngNum = Number(item.lon);
+  document.getElementById('lat').value = latNum.toFixed(6);
+  document.getElementById('lng').value = lngNum.toFixed(6);
 
   form.dataset.placeType = placeType;
   const placeTypeSelect = document.getElementById('place_type');
   if (placeTypeSelect && placeTypeSelect.value === 'auto' && (placeType === 'island' || placeType === 'city')) {
     placeTypeSelect.value = placeType;
   }
+
+  if (Number.isFinite(latNum) && Number.isFinite(lngNum)) {
+    const rev = await fetchEnglishAddressByCoords(latNum, lngNum);
+    const revAddr = rev?.address || {};
+    const revCountryEn = COUNTRY_NAME_EN[cc] || revAddr.country || countryNameEn;
+    const revStateEn = String(revAddr.state || '').trim();
+    const revCityEn =
+      revAddr.island ||
+      revAddr.city ||
+      revAddr.town ||
+      revAddr.village ||
+      cityNameEnBase;
+    const cleanedCityEn = /\bcity hall\b/i.test(revCityEn)
+      ? (revAddr.state || primaryName)
+      : revCityEn;
+
+    if (revCountryEn && document.getElementById('country_name_en')) {
+      document.getElementById('country_name_en').value = revCountryEn;
+    }
+    if (cleanedCityEn && document.getElementById('city_name_en')) {
+      document.getElementById('city_name_en').value = cleanedCityEn;
+    }
+    if (revStateEn) {
+      stateEn = revStateEn;
+      if (stateEnEl) stateEnEl.value = revStateEn;
+      if (form) form.dataset.stateEn = revStateEn;
+    }
+  }
+}
+
+function initQueryPrefill() {
+  if (!form) return;
+  const params = new URLSearchParams(window.location.search);
+  if (!params.toString()) return;
+
+  const setVal = (id, key) => {
+    const val = params.get(key);
+    const el = document.getElementById(id);
+    if (el && val !== null && val !== '') el.value = val;
+  };
+
+  setVal('country_code', 'country_code');
+  setVal('region', 'region');
+  setVal('country_name', 'country_name');
+  setVal('country_name_en', 'country_name_en');
+  setVal('city_name', 'city_name');
+  setVal('city_name_en', 'city_name_en');
+  setVal('state', 'state');
+  setVal('state_en', 'state_en');
+  setVal('lat', 'lat');
+  setVal('lng', 'lng');
+
+  const placeType = (params.get('place_type') || '').trim().toLowerCase();
+  if (placeType === 'island' || placeType === 'city') {
+    const selectEl = document.getElementById('place_type');
+    if (selectEl) selectEl.value = placeType;
+    form.dataset.placeType = placeType;
+  }
+  const stateParam = String(params.get('state') || '').trim();
+  if (stateParam) form.dataset.state = stateParam;
+  const stateEnParam = String(params.get('state_en') || '').trim();
+  if (stateEnParam) form.dataset.stateEn = stateEnParam;
 }
 
 function renderGeocodeCandidates(items) {
@@ -346,7 +465,7 @@ function renderGeocodeCandidates(items) {
     const shortLabel = (item.display_name || '').split(',').slice(0, 3).join(', ');
     btn.textContent = `[${badgeText[kind]}] ${shortLabel}`;
     btn.onclick = () => {
-      applyCandidateToForm(item);
+      void applyCandidateToForm(item);
       setStatus(`「${item.name || shortLabel}」を反映したよ`);
     };
     wrap.appendChild(btn);
@@ -670,6 +789,8 @@ form?.addEventListener('submit', async (e) => {
   const countryNameEn = String(fd.get('country_name_en') || '').trim();
   const cityName = String(fd.get('city_name') || '').trim();
   const cityNameEn = String(fd.get('city_name_en') || '').trim();
+  const stateName = String(fd.get('state') || form.dataset.state || '').trim();
+  const stateEn = String(fd.get('state_en') || form.dataset.stateEn || '').trim();
   const lat = Number(fd.get('lat'));
   const lng = Number(fd.get('lng'));
   const visitStart = String(fd.get('visit_start') || '');
@@ -707,6 +828,8 @@ form?.addEventListener('submit', async (e) => {
     city_id: cityId,
     country_code: countryCode,
     place_type: placeType,
+    state: stateName,
+    state_en: stateEn,
     city_name: cityName,
     city_name_en: cityNameEn || cityName,
     lat,
@@ -771,6 +894,8 @@ form?.addEventListener('submit', async (e) => {
           country_code: countryCode,
           city_name: cityName,
           city_name_en: cityNameEn || cityName,
+          state: stateName,
+          state_en: stateEn,
           lat,
           lng,
           place_type: placeType
@@ -819,3 +944,4 @@ form?.addEventListener('submit', async (e) => {
 initDateSelects();
 initCompanionsUI();
 initSpotSearchUI();
+initQueryPrefill();
