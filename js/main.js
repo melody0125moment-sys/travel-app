@@ -4,6 +4,8 @@ import { createGlobe } from './globe-3d.js';
 import { createPanel } from './side-panel.js';
 
 let travelData = { countries: [], cities: [] };
+let activeCityKey = null;
+let earthAssetsLoaded = false;
 
 const lightbox = initLightbox();
 const panel = createPanel({
@@ -15,6 +17,7 @@ const globe = createGlobe({
   container: document.getElementById('globe-container'),
   onPinSelect: (city) => selectCity(city, true, true),
   onResetClick: () => {
+    activeCityKey = null;
     const initialCity =
       (travelData.cities || []).find((c) => c.country_code === 'JP') || travelData.cities?.[0];
     if (initialCity) panel.render(travelData, initialCity, { highlightCity: false });
@@ -22,6 +25,7 @@ const globe = createGlobe({
 });
 
 function selectCity(city, shouldFocus = true, highlightCity = true) {
+  activeCityKey = city ? getCityDedupKey(city) : null;
   if (shouldFocus) globe.focusCity(city);
   panel.render(travelData, city, { highlightCity });
 }
@@ -33,6 +37,7 @@ function selectCountry(country) {
   const representativeCity = citiesInCountry[0];
 
   if (representativeCity) {
+    activeCityKey = getCityDedupKey(representativeCity);
     globe.focusCity(representativeCity);
     panel.render(travelData, representativeCity, { highlightCity: false });
     return;
@@ -117,17 +122,35 @@ searchInput?.addEventListener('input', () => {
   searchResults.classList.toggle('hidden', uniqueMatches.length === 0);
 });
 
-async function init() {
-  travelData = await loadTravelData('data.json');
+function applyTravelData(nextData, { isBackground = false } = {}) {
+  travelData = nextData;
   globe.renderPins(travelData.cities, travelData.countries);
 
+  const matchedCity = activeCityKey
+    ? (travelData.cities || []).find((c) => getCityDedupKey(c) === activeCityKey)
+    : null;
   const initialCity =
-    (travelData.cities || []).find((c) => c.country_code === 'JP') || travelData.cities?.[0];
+    matchedCity ||
+    (travelData.cities || []).find((c) => c.country_code === 'JP') ||
+    travelData.cities?.[0];
+
   if (initialCity) {
-    selectCity(initialCity, false, false);
+    panel.render(travelData, initialCity, { highlightCity: Boolean(matchedCity) });
   }
 
-  await globe.loadEarthAssets(travelData);
+  if (!isBackground && !earthAssetsLoaded) {
+    earthAssetsLoaded = true;
+    return globe.loadEarthAssets(travelData);
+  }
+}
+
+async function init() {
+  const initialData = await loadTravelData('data.json', {
+    onBackgroundUpdate: (latestData) => {
+      void applyTravelData(latestData, { isBackground: true });
+    }
+  });
+  await applyTravelData(initialData, { isBackground: false });
 }
 
 init();
