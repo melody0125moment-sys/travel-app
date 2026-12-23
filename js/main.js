@@ -20,6 +20,7 @@ const panel = createPanel({
 const globe = createGlobe({
   container: document.getElementById('globe-container'),
   onPinSelect: (city) => selectCity(city, true, true),
+  onCountrySelect: (country) => selectCountry(country),
   onResetClick: (prevCountryCode) => {
     const currentCity =
       (activeCityKey
@@ -67,20 +68,17 @@ function selectCountry(country) {
   activeCountryCode = country?.country_code ? String(country.country_code).toUpperCase() : null;
   globe.setActiveCountry?.(activeCountryCode);
   const citiesInCountry = (travelData.cities || []).filter(
-    (city) => city.country_code === country.country_code
+    (city) => String(city.country_code || '').toUpperCase() === activeCountryCode
   );
   const representativeCity = citiesInCountry[0];
   panelMode = 'country';
 
-  if (representativeCity) {
-    activeCityKey = getCityDedupKey(representativeCity);
-    globe.focusCity(representativeCity);
-    panel.render(travelData, representativeCity, { highlightCity: false, mode: 'country' });
-    return;
-  }
-
   if (typeof globe.focusCountry === 'function') {
     globe.focusCountry(country);
+  }
+  if (representativeCity) {
+    activeCityKey = getCityDedupKey(representativeCity);
+    panel.render(travelData, representativeCity, { highlightCity: false, mode: 'country' });
   }
 }
 

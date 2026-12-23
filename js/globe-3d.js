@@ -6,7 +6,7 @@ const CSS2DObject = window.CSS2DObject;
 const GLOBE_RADIUS = 100;
 const CITY_EXPAND_DISTANCE = 250;
 
-export function createGlobe({ container, onPinSelect, onResetClick }) {
+export function createGlobe({ container, onPinSelect, onCountrySelect, onResetClick }) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 1400);
 
@@ -496,9 +496,30 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     ];
 
     const hits = raycaster.intersectObjects(visibleDots);
-    if (hits.length > 0 && onPinSelect) {
+    if (hits.length > 0) {
       const hitData = hits[0].object.userData;
-      if (hitData?.city) {
+      if (hitData?.kind === 'country') {
+        clearSearchPin();
+        const code = hitData.countryCode ? String(hitData.countryCode).toUpperCase() : null;
+        activeCountryCode = code;
+        activeCityKey = null;
+        updatePinVisibility();
+
+        const countryObj =
+          cachedCountries.find((c) => String(c.country_code || '').toUpperCase() === code) || {
+            country_code: code
+          };
+        focusCountry(countryObj);
+
+        if (onCountrySelect) {
+          onCountrySelect(countryObj, hitData.city);
+        } else if (onPinSelect && hitData?.city) {
+          onPinSelect(hitData.city);
+        }
+        return;
+      }
+
+      if (hitData?.city && onPinSelect) {
         clearSearchPin();
         activeCountryCode = hitData.city.country_code
           ? String(hitData.city.country_code).toUpperCase()
