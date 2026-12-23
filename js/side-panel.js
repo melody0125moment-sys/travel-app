@@ -1,5 +1,17 @@
 import { getCityDedupKey, getUniqueCountryCities } from './travel-data.js';
 
+function isIslandPlace(place) {
+  const kind = String(place?.place_type || '').trim().toLowerCase();
+  if (kind === 'island' || kind === '島') return true;
+  const text = `${place?.city_name || ''} ${place?.city_name_en || ''}`.trim();
+  return /島$|諸島$|列島$|\bislands?\b|\barchipelago\b/i.test(text);
+}
+
+function isUnvisitedPlace(city) {
+  const hasVisits = Array.isArray(city?.visits) && city.visits.length > 0;
+  return !city?.city_id && !hasVisits && Number(city?.visit_count || 0) === 0;
+}
+
 function formatVisitDateJp(raw) {
   if (!raw) return '';
   const str = String(raw).trim();
@@ -85,6 +97,10 @@ function getSortedCountryVisits(countryCities) {
 }
 
 export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } = {}) {
+  const addPageBase = cityPageBase.includes('/html/')
+    ? cityPageBase.replace(/city\.html(?:\?.*)?$/, 'add.html')
+    : 'html/add.html';
+
   function renderPhotos(containerId, photos) {
     const grid = document.getElementById(containerId);
     if (!grid) return;
@@ -107,6 +123,20 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     if (city.city_id) params.set('id', city.city_id);
     params.set('key', getCityDedupKey(city));
     return `${cityPageBase}?${params.toString()}`;
+  }
+
+  function buildAddPlaceUrl(city, country) {
+    const params = new URLSearchParams();
+    if (city?.country_code) params.set('country_code', city.country_code);
+    if (country?.country_name) params.set('country_name', country.country_name);
+    if (country?.country_name_en) params.set('country_name_en', country.country_name_en);
+    if (country?.region) params.set('region', country.region);
+    if (city?.city_name) params.set('city_name', city.city_name);
+    if (city?.city_name_en) params.set('city_name_en', city.city_name_en);
+    if (Number.isFinite(Number(city?.lat))) params.set('lat', String(city.lat));
+    if (Number.isFinite(Number(city?.lng))) params.set('lng', String(city.lng));
+    params.set('place_type', isIslandPlace(city) ? 'island' : 'city');
+    return `${addPageBase}?${params.toString()}`;
   }
 
   function buildVisitDetailUrl(visit) {
@@ -266,14 +296,22 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     return null;
   }
 
-  function setVisitedCitiesSectionVisible(visible, cityCount = 0) {
+  function setVisitedCitiesSectionVisible(visible, countryCities = []) {
     const listEl = document.getElementById('country-city-list');
     if (!listEl) return;
 
     const panelRoot = getPanelRoot();
     const heading = findSectionHeading(listEl);
     if (heading && visible) {
-      heading.textContent = `VISITED CITIES (${cityCount}都市)`;
+      const islandCount = countryCities.filter(isIslandPlace).length;
+      const cityCount = countryCities.length - islandCount;
+      const label =
+        islandCount > 0 && cityCount > 0
+          ? `${cityCount}都市・${islandCount}島`
+          : islandCount > 0
+            ? `${islandCount}島`
+            : `${cityCount}都市`;
+      heading.textContent = `VISITED PLACES (${label})`;
     }
 
     const section = listEl.closest('[data-section="cities"], .visited-cities-section');
@@ -351,6 +389,8 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     showCityName = false,
     linkVisits = false,
     detailUrl = '',
+    detailLabel = '詳細を見る →',
+    emptyText = '訪問履歴はまだ登録されていません。',
     placement = 'before-photos',
     visible = true
   }) {
@@ -383,7 +423,7 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       const detailLink = document.createElement('a');
       detailLink.href = detailUrl;
       detailLink.className = 'btn-primary';
-      detailLink.textContent = '詳細を見る →';
+      detailLink.textContent = detailLabel;
       applyCompactButtonStyle(detailLink);
       head.appendChild(detailLink);
     }
@@ -396,7 +436,7 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       empty.style.margin = '0';
       empty.style.fontSize = '12px';
       empty.style.color = '#94a3b8';
-      empty.textContent = '訪問履歴はまだ登録されていません。';
+      empty.textContent = emptyText;
       wrap.appendChild(empty);
       return;
     }
@@ -495,7 +535,10 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
 
       const subSpan = document.createElement('span');
       subSpan.className = 'city-menu-sub';
-      subSpan.textContent = c.city_name_en || `${c.visit_count || 1}回`;
+      const kindLabel = isIslandPlace(c) ? '島' : '都市';
+      subSpan.textContent = c.city_name_en
+        ? `${c.city_name_en} · ${kindLabel}`
+        : `${kindLabel} · ${c.visit_count || 1}回`;
 
       link.appendChild(nameSpan);
       link.appendChild(subSpan);
@@ -538,11 +581,13 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     applyBadgeSpacing(badgeEl);
 
     if (viewMode === 'city') {
-      const visitCount = Number(city.visit_count) || 1;
+      const unvisited = isUnvisitedPlace(city);
+      const visitCount = Number(city.visit_count) || 0;
       const countryLabel = country.country_name || country.country_code;
+      const kindLabel = isIslandPlace(city) ? '島' : '都市';
 
       if (badgeEl) {
-        badgeEl.textContent = `${country.region || 'WORLD'} / ${countryLabel}`;
+        badgeEl.textContent = `${country.region || 'WORLD'} / ${countryLabel} · ${kindLabel}`;
       }
       document.getElementById('country-name').textContent = city.city_name;
       if (subEnEl) subEnEl.textContent = city.city_name_en || country.country_name_en || '';
@@ -560,7 +605,7 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
 
       if (visitBadge) {
         visitBadge.style.display = 'inline-flex';
-        visitBadge.textContent = `${visitCount}回`;
+        visitBadge.textContent = unvisited ? '未訪問' : `${visitCount || 1}回`;
       }
 
       if (memoEl) {
@@ -568,14 +613,16 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
         memoEl.style.display = 'none';
       }
 
-      setVisitedCitiesSectionVisible(false, countryCities.length);
+      setVisitedCitiesSectionVisible(false, countryCities);
       setPhotosSectionVisible(false);
       renderTimelineSection({
-        titleText: 'VISIT TIMELINE',
-        visits: getSortedCityVisits(city),
+        titleText: unvisited ? 'PLACE INFO' : 'VISIT TIMELINE',
+        visits: unvisited ? [] : getSortedCityVisits(city),
         showCityName: false,
-        linkVisits: true,
-        detailUrl: buildCityDetailUrl(city),
+        linkVisits: !unvisited,
+        detailUrl: unvisited ? buildAddPlaceUrl(city, country) : buildCityDetailUrl(city),
+        detailLabel: unvisited ? '+ この場所で記録を追加' : '詳細を見る →',
+        emptyText: 'まだ訪問記録はありません。上のボタンから追加できます。',
         placement: 'before-photos',
         visible: true
       });
@@ -597,7 +644,7 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       memoEl.textContent = country.memo || '';
     }
 
-    setVisitedCitiesSectionVisible(true, countryCities.length);
+    setVisitedCitiesSectionVisible(true, countryCities);
     setPhotosSectionVisible(false);
     renderCityMenu(countryCities, highlightCity ? city : null, {
       onSelectCity: (picked) => render(travelData, picked, { highlightCity: true, mode: 'city' })

@@ -229,10 +229,24 @@ function initCompanionsUI() {
 function classifyPlaceType(item) {
   const cls = item.class || '';
   const type = item.type || '';
-  if (type === 'island' || type === 'archipelago' || /島|island/i.test(item.display_name || '')) {
+  if (type === 'island' || type === 'archipelago' || /島|諸島|island|islands/i.test(item.display_name || '')) {
     return 'island';
   }
   if (cls === 'tourism' || type === 'attraction') return 'spot';
+  return 'city';
+}
+
+function resolvePlaceType(fd, cityName, cityNameEn) {
+  const selected = String(fd.get('place_type') || 'auto').trim().toLowerCase();
+  if (selected === 'island' || selected === 'city') return selected;
+
+  const fromDataset = String(form?.dataset.placeType || '').trim().toLowerCase();
+  if (fromDataset === 'island') return 'island';
+
+  const combined = `${cityName} ${cityNameEn}`;
+  if (/島$|諸島$|列島$|\bislands?\b|\barchipelago\b/i.test(combined)) {
+    return 'island';
+  }
   return 'city';
 }
 
@@ -306,6 +320,10 @@ function applyCandidateToForm(item) {
   document.getElementById('lng').value = Number(item.lon).toFixed(6);
 
   form.dataset.placeType = placeType;
+  const placeTypeSelect = document.getElementById('place_type');
+  if (placeTypeSelect && placeTypeSelect.value === 'auto' && (placeType === 'island' || placeType === 'city')) {
+    placeTypeSelect.value = placeType;
+  }
 }
 
 function renderGeocodeCandidates(items) {
@@ -656,7 +674,7 @@ form?.addEventListener('submit', async (e) => {
   const lng = Number(fd.get('lng'));
   const visitStart = String(fd.get('visit_start') || '');
   const visitEnd = String(fd.get('visit_end') || '');
-  const placeType = form.dataset.placeType || 'city';
+  const placeType = resolvePlaceType(fd, cityName, cityNameEn);
 
   const typedCompanions = String(fd.get('companions') || '')
     .split(/[\/／・,、|]+/)

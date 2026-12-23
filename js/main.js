@@ -60,6 +60,40 @@ let searchTimer = null;
 let searchSeq = 0;
 let searchAbort = null;
 
+const KNOWN_ISLAND_PATTERNS = [
+  /島$/,
+  /諸島$/,
+  /列島$/,
+  /\bislands?\b/i,
+  /\barchipelago\b/i,
+  /camotes/i,
+  /siquijor/i,
+  /bohol/i,
+  /boracay/i,
+  /palawan/i,
+  /phuket/i,
+  /koh\s+samui/i,
+  /bali/i,
+  /jeju/i,
+  /okinawa/i
+];
+
+export function detectPlaceKind(place = {}) {
+  const explicit = String(place.place_type || place.placeType || '').trim().toLowerCase();
+  if (explicit === 'island' || explicit === '島') return 'island';
+  if (explicit === 'city' || explicit === '都市') return 'city';
+
+  const apiType = String(place.addresstype || place.type || '').trim().toLowerCase();
+  if (apiType === 'island' || apiType === 'archipelago') return 'island';
+
+  const combined = `${place.city_name || ''} ${place.city_name_en || ''} ${place.label || ''}`.trim();
+  if (KNOWN_ISLAND_PATTERNS.some((re) => re.test(combined))) {
+    return 'island';
+  }
+
+  return 'city';
+}
+
 function normalizePlaceName(name) {
   return String(name || '')
     .trim()
@@ -80,6 +114,7 @@ function appendSearchGroupHeading(text, extraClass = '') {
 
 function focusExternalPlace(place) {
   const isCountry = place.category === 'country';
+  const kind = isCountry ? 'country' : detectPlaceKind(place);
   const virtualCity = {
     city_id: '',
     country_code: place.country_code || '',
@@ -87,7 +122,7 @@ function focusExternalPlace(place) {
     city_name_en: place.label,
     lat: place.lat,
     lng: place.lng,
-    place_type: place.placeType || (isCountry ? 'country' : 'place'),
+    place_type: kind,
     visit_count: 0,
     visit_dates: '',
     companions: '',
@@ -149,7 +184,9 @@ function isVisitedCityOrIslandMatch(place, visitedCities) {
     const cityCode = String(city.country_code || '').toUpperCase();
     if (code && cityCode && code !== cityCode) return false;
     const candidates = [city.city_name, city.city_name_en].map(normalizePlaceName).filter(Boolean);
-    return candidates.some((cand) => cand === normLabel || cand.includes(normLabel) || normLabel.includes(cand));
+    return candidates.some(
+      (cand) => cand === normLabel || cand.includes(normLabel) || normLabel.includes(cand)
+    );
   });
 }
 
@@ -184,14 +221,24 @@ async function fetchExternalPlaces(query, signal) {
           addr.state ||
           String(r.display_name || '').split(',')[0]?.trim() ||
           query;
-      const typeLabel = addr.island || addr.archipelago || placeType === 'island' ? '島' : placeType;
+      const kind = isCountry
+        ? 'country'
+        : detectPlaceKind({
+            placeType,
+            addresstype: r.addresstype,
+            type: r.type,
+            label: `${primary} ${addr.island || ''} ${addr.archipelago || ''}`
+          });
+      const typeLabel = kind === 'island' ? '島' : '都市';
       const subParts = [addr.country, isCountry ? null : typeLabel, '未訪問'].filter(Boolean);
       return {
         isExternal: true,
         category: isCountry ? 'country' : 'place',
         label: primary,
         subLabel: subParts.join(' · '),
-        placeType,
+        placeType: kind,
+        addresstype: r.addresstype,
+        type: r.type,
         lat: Number(r.lat),
         lng: Number(r.lon),
         country_code: String(addr.country_code || '').toUpperCase(),
@@ -328,10 +375,7 @@ searchInput?.addEventListener('input', () => {
       const country = (travelData.countries || []).find(
         (c) => c.country_code === city.country_code
       );
-      const isIsland =
-        city.place_type === 'island' ||
-        /島|island|camotes|siquijor/i.test(`${city.city_name} ${city.city_name_en || ''}`);
-      const typeLabel = isIsland ? '島' : '都市';
+      const typeLabel = detectPlaceKind(city) === 'island' ? '島' : '都市';
       const enLabel = [city.city_name_en, country?.country_name_en, typeLabel]
         .filter(Boolean)
         .join(' · ');
