@@ -1,4 +1,10 @@
-import { getCityDedupKey, getUniqueCountryCities } from './travel-data.js';
+import {
+  STAY_GAP_DAYS,
+  countCityVisits,
+  countCountryVisits,
+  getCityDedupKey,
+  getUniqueCountryCities
+} from './travel-data.js';
 
 const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
 
@@ -225,6 +231,27 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     return bar;
   }
 
+  function closeVisitHelpPopover() {
+    const pop = document.getElementById('city-visit-popover');
+    const help = document.getElementById('city-visit-help');
+    if (pop) pop.style.display = 'none';
+    if (help) help.setAttribute('aria-expanded', 'false');
+  }
+
+  function positionVisitHelpPopover(row, help, pop) {
+    if (!row || !help || !pop) return;
+    const rowRect = row.getBoundingClientRect();
+    const helpRect = help.getBoundingClientRect();
+    const left = Math.max(0, helpRect.right - rowRect.left + 10);
+    const top = helpRect.top - rowRect.top + helpRect.height / 2;
+
+    pop.style.left = `${left}px`;
+    pop.style.right = 'auto';
+    pop.style.top = `${top}px`;
+    pop.style.transform = 'translateY(-50%)';
+    pop.style.maxWidth = `${Math.max(160, rowRect.width - left - 4)}px`;
+  }
+
   function ensureVisitLabel() {
     const nameEl = document.getElementById('country-name');
     if (!nameEl?.parentElement) return null;
@@ -233,16 +260,23 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     if (!row) {
       row = document.createElement('div');
       row.id = 'city-title-row';
+      row.style.position = 'relative';
       row.style.display = 'flex';
-      row.style.alignItems = 'baseline';
+      row.style.alignItems = 'center';
       row.style.flexWrap = 'wrap';
-      row.style.gap = '8px';
+      row.style.gap = '6px';
       row.style.marginTop = '4px';
+      row.style.marginBottom = '12px';
 
       nameEl.parentElement.insertBefore(row, nameEl);
       row.appendChild(nameEl);
     } else {
+      row.style.position = 'relative';
+      row.style.display = 'flex';
+      row.style.alignItems = 'center';
+      row.style.gap = '6px';
       row.style.marginTop = '4px';
+      row.style.marginBottom = '12px';
     }
 
     let badge = document.getElementById('city-visit-label');
@@ -260,6 +294,98 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       badge.style.color = '#cbd5e1';
       badge.style.whiteSpace = 'nowrap';
       row.appendChild(badge);
+    }
+
+    let help = document.getElementById('city-visit-help');
+    if (!help) {
+      help = document.createElement('button');
+      help.type = 'button';
+      help.id = 'city-visit-help';
+      help.textContent = 'i';
+      help.setAttribute('aria-expanded', 'false');
+      help.style.display = 'inline-flex';
+      help.style.alignItems = 'center';
+      help.style.justifyContent = 'center';
+      help.style.width = '18px';
+      help.style.height = '18px';
+      help.style.padding = '0';
+      help.style.borderRadius = '999px';
+      help.style.fontSize = '11px';
+      help.style.fontWeight = '700';
+      help.style.lineHeight = '1';
+      help.style.cursor = 'pointer';
+      help.style.background = 'rgba(148, 163, 184, 0.14)';
+      help.style.border = '1px solid rgba(148, 163, 184, 0.35)';
+      help.style.color = '#cbd5e1';
+
+      help.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const pop = document.getElementById('city-visit-popover');
+        if (!pop) return;
+        const nextOpen = pop.style.display !== 'block';
+        pop.style.display = nextOpen ? 'block' : 'none';
+        help.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+        if (nextOpen) {
+          positionVisitHelpPopover(row, help, pop);
+        }
+      });
+
+      row.appendChild(help);
+    } else {
+      help.textContent = 'i';
+    }
+
+    let pop = document.getElementById('city-visit-popover');
+    if (!pop) {
+      pop = document.createElement('div');
+      pop.id = 'city-visit-popover';
+      pop.role = 'tooltip';
+      pop.style.display = 'none';
+      pop.style.position = 'absolute';
+      pop.style.top = '50%';
+      pop.style.left = '0';
+      pop.style.right = 'auto';
+      pop.style.width = 'max-content';
+      pop.style.maxWidth = '240px';
+      pop.style.transform = 'translateY(-50%)';
+      pop.style.boxSizing = 'border-box';
+      pop.style.zIndex = '30';
+      pop.style.padding = '7px 11px';
+      pop.style.borderRadius = '10px';
+      pop.style.fontSize = '11px';
+      pop.style.lineHeight = '1.45';
+      pop.style.whiteSpace = 'normal';
+      pop.style.overflowX = 'visible';
+      pop.style.color = '#e2e8f0';
+      pop.style.background = '#0f172a';
+      pop.style.border = '1px solid rgba(148, 163, 184, 0.35)';
+      pop.style.boxShadow = '0 8px 24px rgba(2, 6, 23, 0.55)';
+
+      const arrow = document.createElement('span');
+      arrow.id = 'city-visit-popover-arrow';
+      arrow.style.position = 'absolute';
+      arrow.style.left = '-5px';
+      arrow.style.top = '50%';
+      arrow.style.transform = 'translateY(-50%) rotate(45deg)';
+      arrow.style.width = '8px';
+      arrow.style.height = '8px';
+      arrow.style.background = '#0f172a';
+      arrow.style.borderLeft = '1px solid rgba(148, 163, 184, 0.35)';
+      arrow.style.borderBottom = '1px solid rgba(148, 163, 184, 0.35)';
+      pop.appendChild(arrow);
+
+      const textEl = document.createElement('span');
+      textEl.id = 'city-visit-popover-text';
+      pop.appendChild(textEl);
+
+      row.appendChild(pop);
+
+      document.addEventListener('click', (e) => {
+        if (!row.contains(e.target)) closeVisitHelpPopover();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeVisitHelpPopover();
+      });
     }
 
     return badge;
@@ -595,13 +721,45 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     const memoEl = document.getElementById('country-memo');
     const actionBar = ensureCityActionBar();
     const visitBadge = ensureVisitLabel();
+    const rowEl = document.getElementById('city-title-row');
+    const helpEl = document.getElementById('city-visit-help');
+    const popEl = document.getElementById('city-visit-popover');
+
+    const escapeHtml = (str) =>
+      String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const setHelpMessage = (show, text) => {
+      if (!helpEl) return;
+      const plainText = String(text || '').replace(/<br\s*\/?>/gi, '');
+      helpEl.style.display = show ? 'inline-flex' : 'none';
+      helpEl.title = plainText;
+      helpEl.setAttribute('aria-label', plainText);
+      if (popEl) {
+        let textEl = document.getElementById('city-visit-popover-text');
+        if (!textEl) {
+          textEl = document.createElement('span');
+          textEl.id = 'city-visit-popover-text';
+          popEl.appendChild(textEl);
+        }
+        const parts = String(text || '').split(/<br\s*\/?>/i);
+        textEl.innerHTML = parts.map(escapeHtml).join('<br>');
+        if (show && popEl.style.display === 'block') {
+          requestAnimationFrame(() => positionVisitHelpPopover(rowEl, helpEl, popEl));
+        }
+        if (!show) closeVisitHelpPopover();
+      }
+    };
 
     hideStatCards();
     applyBadgeSpacing(badgeEl);
 
     if (viewMode === 'city') {
       const unvisited = isUnvisitedPlace(city);
-      const visitCount = Number(city.visit_count) || 0;
+      const visitCount = unvisited ? 0 : countCityVisits(city, STAY_GAP_DAYS);
       const countryLabel = country.country_name || country.country_code;
       const countryLabelEn = country.country_name_en || country.country_code;
       const stateLabelEn = formatStateLabelEn(city);
@@ -632,6 +790,8 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
         visitBadge.style.display = 'inline-flex';
         visitBadge.textContent = unvisited ? '未訪問' : `${visitCount || 1}回`;
       }
+      const cityHelpText = `前回から${STAY_GAP_DAYS}日以内は同一滞在、<br>${STAY_GAP_DAYS}日以上空くと別滞在としてカウント`;
+      setHelpMessage(!unvisited, cityHelpText);
 
       if (memoEl) {
         memoEl.textContent = '';
@@ -662,7 +822,19 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     }
 
     if (actionBar) actionBar.style.display = 'none';
-    if (visitBadge) visitBadge.style.display = 'none';
+
+    const countryVisitCount = countCountryVisits(travelData, country.country_code, STAY_GAP_DAYS);
+    if (visitBadge) {
+      if (countryVisitCount > 0) {
+        visitBadge.style.display = 'inline-flex';
+        visitBadge.textContent = `${countryVisitCount}回`;
+      } else {
+        visitBadge.style.display = 'none';
+        visitBadge.textContent = '';
+      }
+    }
+    const countryHelpText = `前回から${STAY_GAP_DAYS}日以内は同一滞在、<br>${STAY_GAP_DAYS}日以上空くと別滞在としてカウント`;
+    setHelpMessage(countryVisitCount > 0, countryHelpText);
 
     if (memoEl) {
       memoEl.textContent = '';

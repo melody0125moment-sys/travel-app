@@ -1,5 +1,6 @@
 export const STORAGE_KEY = 'voyage_log_custom_data_v1';
 export const SHEET_CACHE_KEY = 'voyage_log_sheet_cache_v1';
+export const STAY_GAP_DAYS = 7;
 
 // GAS WebアプリのURLをここに設定（空文字なら data.json + localStorage のみで動作）
 export const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHufSS9aSC2xMsTLgU7mEWBjZ5C-t47BLu_3m6DOl3GBY-uVyLQ18vE4WGyA/exec';
@@ -392,4 +393,91 @@ export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
   }
 
   return mergeSavedData(baseData);
+}
+
+function toDayNumber(raw) {
+  const norm = normalizeDateField(raw);
+  const ymd = norm.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!ymd) return null;
+  return Math.floor(
+    Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3])) / 86400000
+  );
+}
+
+export function countStayPeriods(visits, gapDays = STAY_GAP_DAYS) {
+  const ranges = [];
+
+  (visits || []).forEach((v) => {
+    const start = toDayNumber(v?.visit_start || v?.taken_at || v?.visit_end);
+    const end = toDayNumber(v?.visit_end || v?.visit_start || v?.taken_at);
+    if (start === null && end === null) return;
+    const s = start ?? end;
+    const e = Math.max(s, end ?? start);
+    ranges.push([s, e]);
+  });
+
+  if (!ranges.length) return 0;
+
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+  let count = 1;
+  let curEnd = ranges[0][1];
+
+  for (let i = 1; i < ranges.length; i++) {
+    const [s, e] = ranges[i];
+    if (s <= curEnd + gapDays) {
+      curEnd = Math.max(curEnd, e);
+    } else {
+      count += 1;
+      curEnd = e;
+    }
+  }
+
+  return count;
+}
+
+export function countCityVisits(city, gapDays = STAY_GAP_DAYS) {
+  const visits = Array.isArray(city?.visits) ? city.visits : [];
+  if (!visits.length) return Number(city?.visit_count) || 0;
+
+  const datedCount = countStayPeriods(visits, gapDays);
+  if (datedCount > 0) return datedCount;
+
+  return Number(city?.visit_count) || visits.length;
+}
+
+export function countCountryVisits(travelDataOrCities, countryCode, gapDays = STAY_GAP_DAYS) {
+  const cc = String(countryCode || '').trim().toUpperCase();
+  if (!cc) return 0;
+
+  const cities = Array.isArray(travelDataOrCities)
+    ? travelDataOrCities
+    : Array.isArray(travelDataOrCities?.cities)
+      ? travelDataOrCities.cities
+      : [];
+
+  const visits = [];
+  let fallbackWithoutDate = 0;
+
+  cities.forEach((city) => {
+    if (String(city?.country_code || '').trim().toUpperCase() !== cc) return;
+    const cityVisits = Array.isArray(city?.visits) ? city.visits : [];
+    let hasDatedVisit = false;
+
+    cityVisits.forEach((v) => {
+      const start = toDayNumber(v?.visit_start || v?.taken_at || v?.visit_end);
+      const end = toDayNumber(v?.visit_end || v?.visit_start || v?.taken_at);
+      if (start !== null || end !== null) {
+        hasDatedVisit = true;
+        visits.push(v);
+      }
+    });
+
+    if (!hasDatedVisit && cityVisits.length === 0) {
+      fallbackWithoutDate = Math.max(fallbackWithoutDate, Number(city?.visit_count) || 0);
+    }
+  });
+
+  if (!visits.length) return fallbackWithoutDate;
+  return countStayPeriods(visits, gapDays);
 }
