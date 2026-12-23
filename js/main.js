@@ -1,7 +1,7 @@
 import { loadTravelData, getCityDedupKey } from './travel-data.js';
 import { initLightbox } from './photo-viewer.js';
 import { createGlobe } from './globe-3d.js';
-import { createPanel } from './side-panel.js';
+import { createPanel } from './side-panel-common.js';
 
 let travelData = { countries: [], cities: [] };
 let activeCityKey = null;
@@ -12,6 +12,7 @@ let earthAssetsLoaded = false;
 const lightbox = initLightbox();
 const panel = createPanel({
   onOpenLightbox: (url, caption) => lightbox.open(url, caption),
+  onSelectCity: (city) => selectCity(city, true, true),
   cityPageBase: 'html/city.html'
 });
 
