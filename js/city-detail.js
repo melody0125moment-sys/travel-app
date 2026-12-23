@@ -1,4 +1,4 @@
-import { loadTravelData, getCityDedupKey } from './travel-data.js';
+import { loadTravelData, getCityDedupKey, GAS_API_URL } from './travel-data.js';
 import { initLightbox } from './photo-viewer.js';
 
 const SPOT_LABELS = {
@@ -13,6 +13,11 @@ const SOLO_WORDS = new Set(['ひとり', '一人', 'ひとり旅', '一人旅', 
 const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
 
 const lightbox = initLightbox();
+
+let currentCity = null;
+let currentVisits = [];
+let pendingDeleteTarget = null; // { type: 'city' } | { type: 'visit', visit, displayIndex, element }
+let isBoundActions = false;
 
 function formatStateLabelEn(place, country) {
   const cc = String(place?.country_code || country?.country_code || '').toUpperCase();
@@ -81,6 +86,23 @@ function getSortedVisits(city) {
     return (a?._originalIndex ?? 0) - (b?._originalIndex ?? 0);
   });
   return visits;
+}
+
+function countUniqueCityPhotos(city, visits) {
+  const urls = new Set();
+  const addPhotos = (list) => {
+    (list || []).forEach((p) => {
+      const u = typeof p === 'string' ? p : p?.url || '';
+      if (u) urls.add(u);
+    });
+  };
+  addPhotos(city?.photos);
+  (visits || []).forEach((v) => {
+    addPhotos(v?.photos);
+    (v?.spots || []).forEach((s) => addPhotos(s?.photos));
+  });
+  (city?.spots || []).forEach((s) => addPhotos(s?.photos));
+  return urls.size;
 }
 
 function hideSummaryMetaLines() {
@@ -173,6 +195,43 @@ function renderSpots(spots) {
   container.style.display = 'none';
 }
 
+function buildVisitEditUrl(city, visit, originalIndex) {
+  const nextParams = new URLSearchParams();
+  nextParams.set('mode', 'edit');
+  nextParams.set('scope', 'visit');
+  if (city?.city_id) nextParams.set('id', String(city.city_id));
+  const cityKey = getCityDedupKey(city);
+  if (cityKey) nextParams.set('key', cityKey);
+
+  const visitId = visit?.visit_id || visit?.id || '';
+  if (visitId) nextParams.set('visit_id', String(visitId));
+  nextParams.set('visit_index', String(originalIndex));
+
+  return `add.html?${nextParams.toString()}`;
+}
+
+function openDeleteModal(target) {
+  pendingDeleteTarget = target;
+  const modal = document.getElementById('delete-confirm-modal');
+  const titleEl = document.getElementById('delete-modal-title');
+  const descEl = document.getElementById('delete-modal-desc');
+
+  if (target?.type === 'visit') {
+    const label = `#${target.displayIndex + 1}（${target.dateRange}）`;
+    if (titleEl) titleEl.textContent = 'この訪問記録を削除しますか？';
+    if (descEl) {
+      descEl.textContent = `${currentCity?.city_name || ''}の記録 ${label} を削除します。\n削除すると元に戻せません。`;
+    }
+  } else {
+    if (titleEl) titleEl.textContent = 'この記録を削除しますか？';
+    if (descEl) {
+      descEl.textContent = `「${currentCity?.city_name || ''}」の記録を削除します。\n削除すると元に戻せません。`;
+    }
+  }
+
+  modal?.classList.remove('hidden');
+}
+
 function renderVisitTimeline(city, visits) {
   const summaryEl = document.getElementById('city-summary');
   const anchorParent = summaryEl?.parentElement || document.querySelector('.add-card');
@@ -259,7 +318,7 @@ function renderVisitTimeline(city, visits) {
 
     if (companions.length) {
       const compLabel = document.createElement('span');
-      compLabel.textContent = '　同行者：';
+      compLabel.textContent = ' 同行者：';
       compLabel.style.fontSize = '11px';
       compLabel.style.color = '#94a3b8';
       compLabel.style.marginLeft = '2px';
@@ -293,10 +352,47 @@ function renderVisitTimeline(city, visits) {
 
     details.appendChild(summary);
 
-    // 開いた中身（同行者行はヘッダに集約済みのため非表示）
+    // 開いた中身
     const body = document.createElement('div');
     body.style.padding = '10px 14px 14px';
     body.style.borderTop = '1px solid rgba(148, 163, 184, 0.14)';
+
+    // 各訪問記録の編集・削除ボタン（開いたエリアの右上）
+    const actionRow = document.createElement('div');
+    actionRow.className = 'visit-detail-actions';
+    actionRow.style.display = 'flex';
+    actionRow.style.justifyContent = 'flex-end';
+    actionRow.style.gap = '6px';
+    actionRow.style.marginBottom = '10px';
+
+    const editLink = document.createElement('a');
+    editLink.href = buildVisitEditUrl(city, v, originalIndex);
+    editLink.className = 'btn-icon-action';
+    editLink.style.padding = '5px 10px';
+    editLink.style.fontSize = '12px';
+    editLink.innerHTML = '<i class="fa-regular fa-pen-to-square" aria-hidden="true"></i><span>編集</span>';
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'btn-icon-action is-danger';
+    deleteBtn.style.padding = '5px 10px';
+    deleteBtn.style.fontSize = '12px';
+    deleteBtn.innerHTML = '<i class="fa-regular fa-trash-can" aria-hidden="true"></i><span>削除</span>';
+    deleteBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openDeleteModal({
+        type: 'visit',
+        visit: v,
+        displayIndex: idx,
+        dateRange,
+        element: details
+      });
+    });
+
+    actionRow.appendChild(editLink);
+    actionRow.appendChild(deleteBtn);
+    body.appendChild(actionRow);
 
     if (v.summary) {
       const p = document.createElement('p');
@@ -418,13 +514,128 @@ function openRequestedVisitFromUrl() {
   });
 }
 
-async function init() {
-  const travelData = await loadTravelData('../data.json');
+function syncEditLink(city) {
+  const editLink = document.getElementById('btn-edit-city');
+  if (!editLink || !city) return;
+
+  const nextParams = new URLSearchParams();
+  nextParams.set('mode', 'edit');
+  if (city.city_id) nextParams.set('id', String(city.city_id));
+  const key = getCityDedupKey(city);
+  if (key) nextParams.set('key', key);
+  editLink.href = `add.html?${nextParams.toString()}`;
+}
+
+function getApiEndpoint() {
+  const globalCfg = window.VOYAGE_CONFIG || window.APP_CONFIG || {};
+  return String(
+    globalCfg.apiUrl ||
+      globalCfg.GAS_WEB_APP_URL ||
+      document.querySelector('meta[name="voyage-api-url"]')?.getAttribute('content') ||
+      GAS_API_URL ||
+      ''
+  ).trim();
+}
+
+async function requestDelete(target) {
+  const endpoint = getApiEndpoint();
+  const isVisit = target?.type === 'visit';
+  const payload = isVisit
+    ? {
+        action: 'deleteVisit',
+        city_id: currentCity?.city_id || '',
+        city_key: getCityDedupKey(currentCity || {}),
+        visit_id: target.visit?.visit_id || target.visit?.id || '',
+        visit_index: target.visit?._originalIndex ?? target.displayIndex
+      }
+    : {
+        action: 'deleteCity',
+        city_id: currentCity?.city_id || '',
+        city_key: getCityDedupKey(currentCity || {}),
+        country_code: currentCity?.country_code || '',
+        city_name: currentCity?.city_name || ''
+      };
+
+  if (!endpoint) {
+    throw new Error('削除APIのURLが設定されていません。GAS側のエンドポイントを接続してください。');
+  }
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload)
+  });
+
+  if (!res.ok) {
+    throw new Error(`削除リクエストに失敗しました（HTTP ${res.status}）`);
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (data && data.ok === false) {
+    throw new Error(data.error || '削除処理に失敗しました。');
+  }
+}
+
+function bindCityActions() {
+  if (isBoundActions) return;
+  isBoundActions = true;
+
+  const modal = document.getElementById('delete-confirm-modal');
+  const descEl = document.getElementById('delete-modal-desc');
+  const confirmBtn = document.getElementById('btn-confirm-delete');
+  const cityDeleteBtn = document.getElementById('btn-delete-city');
+
+  cityDeleteBtn?.addEventListener('click', (e) => {
+    e.preventDefault();
+    openDeleteModal({ type: 'city' });
+  });
+
+  if (!confirmBtn) return;
+
+  confirmBtn.addEventListener('click', async () => {
+    const target = pendingDeleteTarget || { type: 'city' };
+    const defaultHtml = confirmBtn.innerHTML;
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = '削除中...';
+
+    try {
+      await requestDelete(target);
+      modal?.classList.add('hidden');
+
+      if (target.type === 'visit') {
+        const targetIndex = target.visit?._originalIndex;
+        currentVisits = currentVisits.filter((v, i) =>
+          typeof targetIndex === 'number' ? v._originalIndex !== targetIndex : i !== target.displayIndex
+        );
+        currentCity.visits = currentVisits;
+        document.getElementById('city-visits').textContent = `${currentVisits.length}回`;
+        document.getElementById('city-photo-count').textContent = `${countUniqueCityPhotos(currentCity, currentVisits)}枚`;
+        renderVisitTimeline(currentCity, currentVisits);
+        pendingDeleteTarget = null;
+      } else {
+        try {
+          sessionStorage.setItem('voyage_force_refresh', '1');
+        } catch (_) {}
+        window.location.href = '../index.html';
+      }
+    } catch (err) {
+      console.error('記録の削除失敗:', err);
+      if (descEl) {
+        descEl.textContent = err?.message || '削除に失敗しました。時間をおいて再度お試しください。';
+      }
+    } finally {
+      confirmBtn.disabled = false;
+      confirmBtn.innerHTML = defaultHtml;
+    }
+  });
+}
+
+function renderCityData(travelData, { preserveOpenVisits = false } = {}) {
   const params = new URLSearchParams(window.location.search);
   const idParam = params.get('id');
   const keyParam = params.get('key');
 
-  const cities = travelData.cities || [];
+  const cities = travelData?.cities || [];
   const city =
     cities.find((c) => keyParam && getCityDedupKey(c) === keyParam) ||
     cities.find((c) => idParam && c.city_id === idParam) ||
@@ -435,10 +646,22 @@ async function init() {
     return;
   }
 
+  const openVisitKeys = new Set();
+  if (preserveOpenVisits) {
+    document.querySelectorAll('#city-visit-timeline details[open]').forEach((el) => {
+      const k = el.dataset.visitId || el.dataset.visitIndex;
+      if (k) openVisitKeys.add(k);
+    });
+  }
+
+  currentCity = city;
+  syncEditLink(city);
+  bindCityActions();
+
   const visits = getSortedVisits(city);
+  currentVisits = visits;
   const visitCount = visits.length > 0 ? visits.length : Number(city.visit_count) || 0;
-  const datedVisits = visits.filter((v) => parseVisitSortKey(v?.visit_start || v?.taken_at || v?.visit_end) !== Number.POSITIVE_INFINITY);
-  const latestVisit = datedVisits[datedVisits.length - 1] || visits[visits.length - 1];
+  const photoCount = countUniqueCityPhotos(city, visits);
 
   const country = (travelData.countries || []).find((c) => c.country_code === city.country_code);
   const countryEn = country?.country_name_en || city.country_code || '';
@@ -453,14 +676,60 @@ async function init() {
   document.getElementById('city-sub-en').textContent = city.city_name_en || '';
   document.getElementById('city-coords').textContent = `${Number(city.lat).toFixed(4)}° N, ${Number(city.lng).toFixed(4)}° E`;
   document.getElementById('city-visits').textContent = `${visitCount}回`;
-  document.getElementById('city-photo-count').textContent = `${(city.photos || []).length}枚`;
+  document.getElementById('city-photo-count').textContent = `${photoCount}枚`;
 
   hideSummaryMetaLines();
 
   renderVisitTimeline(city, visits);
   renderSpots(city.spots || []);
   renderPhotos(city.photos || []);
-  openRequestedVisitFromUrl();
+
+  if (preserveOpenVisits && openVisitKeys.size) {
+    document.querySelectorAll('#city-visit-timeline details').forEach((el) => {
+      const k = el.dataset.visitId || el.dataset.visitIndex;
+      if (k && openVisitKeys.has(k)) el.open = true;
+    });
+  } else {
+    openRequestedVisitFromUrl();
+  }
 }
+
+async function init() {
+  let hadForceFlag = false;
+  try {
+    hadForceFlag = Boolean(
+      sessionStorage.getItem('voyage_force_refresh') ||
+        sessionStorage.getItem('voyage_force_refresh_city')
+    );
+  } catch (_) {}
+
+  const travelData = await loadTravelData('../data.json', {
+    onBackgroundUpdate: (latestData) => {
+      renderCityData(latestData, { preserveOpenVisits: true });
+    }
+  });
+  renderCityData(travelData);
+
+  if (hadForceFlag) {
+    window.setTimeout(() => {
+      void loadTravelData('../data.json', { forceRefresh: true }).then((latestData) => {
+        if (latestData) renderCityData(latestData, { preserveOpenVisits: true });
+      });
+    }, 1800);
+  }
+}
+
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) {
+    void loadTravelData('../data.json', {
+      forceRefresh: true,
+      onBackgroundUpdate: (latestData) => {
+        renderCityData(latestData, { preserveOpenVisits: true });
+      }
+    }).then((latestData) => {
+      if (latestData) renderCityData(latestData, { preserveOpenVisits: true });
+    });
+  }
+});
 
 init();

@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>都市詳細 - Voyage Log</title>
- <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+  <link rel="stylesheet" href="../css/base.css" />
   <link rel="stylesheet" href="../css/index.css" />
   <link rel="stylesheet" href="../css/city.css" />
 </head>
@@ -23,10 +24,23 @@
   <main class="add-page-wrap">
     <section class="add-card">
       <span id="city-country-badge" class="badge">COUNTRY</span>
-      <div class="location-header">
-        <h2 id="city-name">-</h2>
-        <p id="city-sub-en" class="sub-en"></p>
-        <p id="city-coords" class="coords"></p>
+      <div class="location-header location-header-with-actions">
+        <div class="location-title-group">
+          <h2 id="city-name">-</h2>
+          <p id="city-sub-en" class="sub-en"></p>
+          <p id="city-coords" class="coords"></p>
+        </div>
+
+        <div class="detail-icon-actions" aria-label="記録の操作">
+          <a id="btn-edit-city" href="add.html" class="btn-icon-action" title="編集する" aria-label="編集する">
+            <i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>
+            <span>編集</span>
+          </a>
+          <button id="btn-delete-city" type="button" class="btn-icon-action is-danger" title="削除する" aria-label="削除する">
+            <i class="fa-regular fa-trash-can" aria-hidden="true"></i>
+            <span>削除</span>
+          </button>
+        </div>
       </div>
 
       <div class="stats-row">
@@ -51,6 +65,28 @@
     </section>
   </main>
 
+  <div id="delete-confirm-modal" class="confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+    <div class="confirm-modal-backdrop" data-close-delete-modal></div>
+    <div class="confirm-modal-dialog">
+      <div class="confirm-modal-icon">
+        <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+      </div>
+      <h3 id="delete-modal-title" class="confirm-modal-title">この記録を削除しますか？</h3>
+      <p id="delete-modal-desc" class="confirm-modal-desc">
+        削除すると元に戻せません。本当に削除してもよろしいですか？
+      </p>
+      <div class="confirm-modal-actions">
+        <button id="btn-cancel-delete" type="button" class="btn-ghost" data-close-delete-modal>
+          キャンセル
+        </button>
+        <button id="btn-confirm-delete" type="button" class="btn-danger">
+          <i class="fa-regular fa-trash-can" aria-hidden="true"></i>
+          削除する
+        </button>
+      </div>
+    </div>
+  </div>
+
   <div id="photo-lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="写真拡大表示">
     <div class="lightbox-backdrop"></div>
     <div class="lightbox-inner">
@@ -74,10 +110,44 @@
       if (id) nextParams.set('id', id);
       if (key) nextParams.set('key', key);
       const qs = nextParams.toString();
+
       const backLink = document.getElementById('btn-back-to-globe');
       if (backLink && qs) {
         backLink.href = `../index.html?${qs}`;
       }
+
+      const editLink = document.getElementById('btn-edit-city');
+      if (editLink) {
+        const editParams = new URLSearchParams(nextParams);
+        editParams.set('mode', 'edit');
+        editLink.href = `add.html?${editParams.toString()}`;
+      }
+
+      const modal = document.getElementById('delete-confirm-modal');
+      const openBtn = document.getElementById('btn-delete-city');
+      const descEl = document.getElementById('delete-modal-desc');
+
+      const openModal = () => {
+        const cityName = (document.getElementById('city-name')?.textContent || '').trim();
+        if (descEl && cityName && cityName !== '-') {
+          descEl.textContent = `「${cityName}」の記録を削除します。削除すると元に戻せません。`;
+        }
+        modal?.classList.remove('hidden');
+      };
+
+      const closeModal = () => {
+        modal?.classList.add('hidden');
+      };
+
+      openBtn?.addEventListener('click', openModal);
+      modal?.querySelectorAll('[data-close-delete-modal]').forEach((el) => {
+        el.addEventListener('click', closeModal);
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+          closeModal();
+        }
+      });
     })();
   </script>
   <script type="module" src="../js/city-detail.js"></script>

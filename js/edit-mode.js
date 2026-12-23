@@ -1,0 +1,384 @@
+import { loadTravelData, getCityDedupKey } from './travel-data.js';
+
+const SPOT_LABELS = {
+  world_heritage: '世界遺産',
+  landmark: '観光スポット',
+  restaurant: 'レストラン',
+  cafe: 'カフェ',
+  goods: '雑貨'
+};
+
+function extractPhotoUrl(photo) {
+  if (!photo) return '';
+  return typeof photo === 'string' ? photo : photo?.url || '';
+}
+
+function dedupeSpotsList(list) {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : []).filter((s) => {
+    if (!s) return false;
+    const key = s.spot_id
+      ? `id:${String(s.spot_id).trim()}`
+      : `name:${String(s.type || '').trim()}__${String(s.name || '').trim().toLowerCase()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function readFilesAsDataUrls(files) {
+  return Promise.all(
+    Array.from(files || []).map(
+      (file) =>
+        new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            resolve({
+              photo_id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              url: String(reader.result || ''),
+              caption: file.name || '',
+              taken_at: ''
+            });
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(file);
+        })
+    )
+  ).then((list) => list.filter((x) => x && x.url));
+}
+
+function openDeleteConfirmModal({ title, description, onConfirm }) {
+  document.getElementById('voyage-confirm-modal')?.remove();
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'voyage-confirm-modal';
+  backdrop.style.cssText =
+    'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(2,6,23,0.72);backdrop-filter:blur(4px);';
+
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.style.cssText =
+    'width:100%;max-width:400px;padding:20px;border-radius:14px;border:1px solid rgba(148,163,184,0.28);background:#0f172a;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.45);';
+
+  const h3 = document.createElement('h3');
+  h3.textContent = title || '削除の確認';
+  h3.style.cssText = 'margin:0 0 8px;font-size:16px;';
+
+  const p = document.createElement('p');
+  p.textContent = description || 'この項目を削除しますか？';
+  p.style.cssText =
+    'margin:0 0 18px;font-size:13px;line-height:1.6;color:#94a3b8;white-space:pre-line;';
+
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'btn-ghost';
+  cancelBtn.textContent = 'キャンセル';
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.type = 'button';
+  confirmBtn.textContent = '削除する';
+  confirmBtn.style.cssText =
+    'padding:8px 14px;border:none;border-radius:8px;background:#e11d48;color:#fff;font-size:13px;font-weight:600;cursor:pointer;';
+
+  const close = () => backdrop.remove();
+  cancelBtn.addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  confirmBtn.addEventListener('click', () => {
+    close();
+    onConfirm?.();
+  });
+
+  actions.append(cancelBtn, confirmBtn);
+  dialog.append(h3, p, actions);
+  backdrop.appendChild(dialog);
+  document.body.appendChild(backdrop);
+}
+
+function renderSpotsEditor(spots, photos) {
+  const listEl = document.getElementById('spot-list');
+  if (!listEl) return;
+
+  listEl.innerHTML = '';
+
+  spots.forEach((spot, sIdx) => {
+    spot.photos = Array.isArray(spot.photos) ? spot.photos : [];
+
+    const li = document.createElement('li');
+    li.className = 'tag-item edit-spot-item';
+    li.style.cssText =
+      'display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;border:1px solid rgba(148,163,184,0.25);background:rgba(15,23,42,0.45);';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
+
+    const badge = document.createElement('span');
+    badge.textContent = SPOT_LABELS[spot.type] || spot.type;
+    badge.style.cssText =
+      'font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(56,189,248,0.16);color:#bae6fd;';
+
+    const title = document.createElement('strong');
+    title.textContent = spot.name || '';
+
+    const addPhotoBtn = document.createElement('button');
+    addPhotoBtn.type = 'button';
+    addPhotoBtn.className = 'btn-ghost';
+    addPhotoBtn.textContent = '+ 写真追加';
+    addPhotoBtn.style.cssText = 'margin-left:auto;padding:3px 9px;font-size:11px;';
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.multiple = true;
+    fileInput.style.display = 'none';
+
+    fileInput.addEventListener('change', async () => {
+      const added = await readFilesAsDataUrls(fileInput.files);
+      if (added.length) {
+        const deletedUrls = window.__VOYAGE_EDIT_CONTEXT__?.deletedPhotoUrls;
+        added.forEach((item) => deletedUrls?.delete(extractPhotoUrl(item)));
+        spot.photos.push(...added);
+        renderSpotsEditor(spots, photos);
+        renderStandalonePhotosEditor(photos, spots);
+      }
+      fileInput.value = '';
+    });
+
+    addPhotoBtn.addEventListener('click', () => fileInput.click());
+
+    const delSpotBtn = document.createElement('button');
+    delSpotBtn.type = 'button';
+    delSpotBtn.className = 'btn-ghost';
+    delSpotBtn.textContent = '削除';
+    delSpotBtn.style.cssText = 'padding:3px 9px;font-size:11px;';
+    delSpotBtn.addEventListener('click', () => {
+      const spotLabel = spot.name || SPOT_LABELS[spot.type] || 'スポット';
+      openDeleteConfirmModal({
+        title: 'スポットを削除',
+        description: `「${spotLabel}」を削除します。\n紐づく写真も編集内容から外れます。`,
+        onConfirm: () => {
+          const removedSpot = spots.splice(sIdx, 1)[0];
+          const deletedUrls = window.__VOYAGE_EDIT_CONTEXT__?.deletedPhotoUrls;
+          (removedSpot?.photos || []).forEach((p) => {
+            const u = extractPhotoUrl(p);
+            if (u) deletedUrls?.add(u);
+          });
+          renderSpotsEditor(spots, photos);
+          renderStandalonePhotosEditor(photos, spots);
+        }
+      });
+    });
+
+    head.append(badge, title, addPhotoBtn, delSpotBtn, fileInput);
+    li.appendChild(head);
+
+    if (spot.photos.length) {
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;';
+
+      spot.photos.forEach((p, pIdx) => {
+        const url = extractPhotoUrl(p);
+        if (!url) return;
+
+        const card = document.createElement('div');
+        card.style.cssText =
+          'position:relative;width:88px;height:66px;border-radius:6px;overflow:hidden;border:1px solid rgba(148,163,184,0.25);';
+
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = p?.caption || spot.name || '';
+        img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
+
+        const delPhotoBtn = document.createElement('button');
+        delPhotoBtn.type = 'button';
+        delPhotoBtn.textContent = '×';
+        delPhotoBtn.title = 'この写真を削除';
+        delPhotoBtn.style.cssText =
+          'position:absolute;top:2px;right:2px;width:20px;height:20px;border:none;border-radius:999px;background:rgba(15,23,42,0.85);color:#fff;font-size:12px;line-height:1;cursor:pointer;';
+        delPhotoBtn.addEventListener('click', () => {
+          const removed = spot.photos.splice(pIdx, 1)[0];
+          const removedUrl = extractPhotoUrl(removed);
+          if (removedUrl) {
+            window.__VOYAGE_EDIT_CONTEXT__?.deletedPhotoUrls?.add(removedUrl);
+          }
+          renderSpotsEditor(spots, photos);
+          renderStandalonePhotosEditor(photos, spots);
+        });
+
+        card.append(img, delPhotoBtn);
+        grid.appendChild(card);
+      });
+
+      li.appendChild(grid);
+    }
+
+    listEl.appendChild(li);
+  });
+}
+
+function renderStandalonePhotosEditor(photos, spots) {
+  const previewEl = document.getElementById('photo-preview-list');
+  if (!previewEl) return;
+
+  const spotUrls = new Set(
+    (spots || []).flatMap((s) => (s.photos || []).map(extractPhotoUrl).filter(Boolean))
+  );
+  const deletedUrls = window.__VOYAGE_EDIT_CONTEXT__?.deletedPhotoUrls || new Set();
+  const filtered = (photos || []).filter((p) => {
+    const u = extractPhotoUrl(p);
+    return u && !spotUrls.has(u) && !deletedUrls.has(u);
+  });
+
+  previewEl.innerHTML = '';
+  previewEl.style.cssText =
+    'display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;margin-top:10px;';
+
+  filtered.forEach((p) => {
+    const url = extractPhotoUrl(p);
+    const idx = photos.indexOf(p);
+
+    const card = document.createElement('div');
+    card.style.cssText =
+      'position:relative;border-radius:8px;overflow:hidden;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.45);';
+
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = p?.caption || '';
+    img.style.cssText = 'width:100%;height:84px;object-fit:cover;display:block;';
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.textContent = '×';
+    delBtn.title = 'この写真を削除';
+    delBtn.style.cssText =
+      'position:absolute;top:4px;right:4px;width:22px;height:22px;border:none;border-radius:999px;background:rgba(15,23,42,0.85);color:#fff;font-size:12px;cursor:pointer;';
+    delBtn.addEventListener('click', () => {
+      if (idx >= 0) {
+        const removed = photos.splice(idx, 1)[0];
+        const removedUrl = extractPhotoUrl(removed);
+        if (removedUrl) {
+          window.__VOYAGE_EDIT_CONTEXT__?.deletedPhotoUrls?.add(removedUrl);
+        }
+      }
+      renderStandalonePhotosEditor(photos, spots);
+    });
+
+    card.append(img, delBtn);
+    previewEl.appendChild(card);
+  });
+}
+
+export async function initEditMode() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('mode') !== 'edit') return;
+
+  const scope = params.get('scope') === 'visit' ? 'visit' : 'city';
+  const idParam = (params.get('id') || '').trim();
+  const keyParam = (params.get('key') || '').trim();
+  const visitIdParam = (params.get('visit_id') || '').trim();
+  const visitIndexParam = params.get('visit_index');
+
+  const form = document.getElementById('record-form');
+  if (!form) return;
+
+  const submitBtn = form.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.textContent = '変更する';
+  const heading = document.querySelector('.add-header h2');
+  if (heading) heading.textContent = scope === 'visit' ? '訪問記録を編集' : '旅行記録を編集';
+
+  const travelData = await loadTravelData('../data.json').catch(() => null);
+  const city = (travelData?.cities || []).find(
+    (c) => (keyParam && getCityDedupKey(c) === keyParam) || (idParam && String(c.city_id) === idParam)
+  );
+  if (!city) return;
+
+  const countryObj = (travelData?.countries || []).find(
+    (co) =>
+      String(co?.country_code || '').trim().toUpperCase() ===
+      String(city.country_code || '').trim().toUpperCase()
+  );
+
+  const visits = Array.isArray(city.visits) ? city.visits : [];
+  const visit =
+    scope === 'visit'
+      ? visits.find((v) => visitIdParam && String(v?.visit_id || v?.id || '') === visitIdParam) ||
+        (visitIndexParam !== null ? visits[Number(visitIndexParam)] : null)
+      : null;
+
+  const source = scope === 'visit' && visit ? visit : city;
+  const rawSpots =
+    scope === 'visit' && Array.isArray(visit?.spots) && visit.spots.length
+      ? visit.spots
+      : city.spots || [];
+  const spots = dedupeSpotsList(rawSpots).map((s, i) => ({
+    spot_id: s?.spot_id || `spot_${i}`,
+    type: s?.type || 'landmark',
+    name: s?.name || '',
+    memo: s?.memo || '',
+    photos: Array.isArray(s?.photos) ? [...s.photos] : []
+  }));
+
+  const photos = [
+    ...(scope === 'visit' && Array.isArray(visit?.photos) && visit.photos.length
+      ? visit.photos
+      : city.photos || [])
+  ];
+
+  const deletedPhotoUrls = new Set();
+
+  window.__VOYAGE_EDIT_CONTEXT__ = {
+    mode: 'edit',
+    scope,
+    city,
+    country: countryObj || null,
+    visit,
+    visitIndex: visitIndexParam !== null ? Number(visitIndexParam) : null,
+    spots,
+    photos,
+    deletedPhotoUrls
+  };
+
+  // 基本項目反映
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el && v !== undefined && v !== null && v !== '') {
+      el.value = String(v);
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  };
+  setVal('country_code', city.country_code);
+  setVal('country_name', city.country_name || countryObj?.country_name || '');
+  setVal('country_name_en', city.country_name_en || countryObj?.country_name_en || '');
+  setVal('state', city.state);
+  setVal('state_en', city.state_en);
+  setVal('city_name', city.city_name);
+  setVal('city_name_en', city.city_name_en);
+  setVal('lat', city.lat);
+  setVal('lng', city.lng);
+  setVal('companions', source?.companions);
+  setVal('summary', source?.summary);
+
+  const rerender = () => {
+    renderSpotsEditor(spots, photos);
+    renderStandalonePhotosEditor(photos, spots);
+  };
+  rerender();
+
+  // フォーム下の #photos で追加された分を、既存写真を消さずに追記する
+  const photosInput = document.getElementById('photos');
+  photosInput?.addEventListener('change', async () => {
+    const added = await readFilesAsDataUrls(photosInput.files);
+    if (added.length) {
+      added.forEach((item) => deletedPhotoUrls.delete(extractPhotoUrl(item)));
+      photos.push(...added);
+      setTimeout(rerender, 60);
+    }
+  });
+}
+
+initEditMode();

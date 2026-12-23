@@ -1,5 +1,7 @@
 export const STORAGE_KEY = 'voyage_log_custom_data_v1';
 export const SHEET_CACHE_KEY = 'voyage_log_sheet_cache_v1';
+export const FORCE_REFRESH_KEY = 'voyage_force_refresh';
+export const FORCE_REFRESH_CITY_KEY = 'voyage_force_refresh_city';
 export const STAY_GAP_DAYS = 7;
 
 // GAS WebアプリのURLをここに設定（空文字なら data.json + localStorage のみで動作）
@@ -77,6 +79,10 @@ function normalizeSheetPayload(payload) {
   const rawVisits = Array.isArray(payload?.visits) ? payload.visits : [];
   const rawPhotos = Array.isArray(payload?.photos) ? payload.photos : [];
   const rawSpots = Array.isArray(payload?.spots) ? payload.spots : [];
+
+  const countryByCode = new Map(
+    rawCountries.map((co) => [String(co.country_code || '').trim().toUpperCase(), co])
+  );
 
   const photosBySpot = new Map();
   const photosByVisit = new Map();
@@ -163,6 +169,8 @@ function normalizeSheetPayload(payload) {
 
   const cities = rawCities.map((c) => {
     const cityKey = String(c.city_id || '');
+    const cc = String(c.country_code || '').trim().toUpperCase();
+    const countryObj = countryByCode.get(cc);
     const visits = sortVisitsChronologically(visitsByCity.get(cityKey) || []);
     const cityPhotos = [
       ...(photosByCity.get(cityKey) || []),
@@ -197,6 +205,9 @@ function normalizeSheetPayload(payload) {
 
     return {
       ...c,
+      country_code: cc,
+      country_name: c.country_name || countryObj?.country_name || '',
+      country_name_en: c.country_name_en || countryObj?.country_name_en || '',
       place_type: normalizePlaceTypeValue(c.place_type),
       state: String(c.state || '').trim(),
       lat: Number(c.lat) || 0,
@@ -238,6 +249,23 @@ function saveSheetCache(data) {
   try {
     localStorage.setItem(SHEET_CACHE_KEY, JSON.stringify(data));
   } catch (_) {}
+}
+
+function consumeForceRefreshFlag() {
+  try {
+    const flag = sessionStorage.getItem(FORCE_REFRESH_KEY) || sessionStorage.getItem(FORCE_REFRESH_CITY_KEY);
+    if (!flag) return false;
+    sessionStorage.removeItem(FORCE_REFRESH_KEY);
+    sessionStorage.removeItem(FORCE_REFRESH_CITY_KEY);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function buildCacheBustedUrl(url) {
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}_t=${Date.now()}`;
 }
 
 export function mergeSavedData(baseData) {
@@ -325,7 +353,7 @@ export function mergeSavedData(baseData) {
 
 export async function fetchSheetTravelData(apiUrl = GAS_API_URL) {
   if (!apiUrl) return null;
-  const res = await fetch(apiUrl, { cache: 'no-store' });
+  const res = await fetch(buildCacheBustedUrl(apiUrl), { cache: 'no-store' });
   if (!res.ok) throw new Error(`GAS fetch failed: ${res.status}`);
   const payload = await res.json();
   if (payload && payload.ok === false) {
@@ -343,7 +371,7 @@ export async function refreshTravelDataInBackground(dataJsonUrl = 'data.json', o
 
   let baseData = { countries: [], cities: [] };
   try {
-    const res = await fetch(dataJsonUrl);
+    const res = await fetch(buildCacheBustedUrl(dataJsonUrl), { cache: 'no-store' });
     if (res.ok) baseData = await res.json();
   } catch (_) {}
 
@@ -362,14 +390,26 @@ export async function refreshTravelDataInBackground(dataJsonUrl = 'data.json', o
 }
 
 export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
-  const { onBackgroundUpdate } = options;
-  let baseData = { countries: [], cities: [] };
+  const { onBackgroundUpdate, forceRefresh = false } = options;
+  const shouldForceRefresh = Boolean(forceRefresh) || consumeForceRefreshFlag();
 
+  let baseData = { countries: [], cities: [] };
   try {
-    const res = await fetch(dataJsonUrl);
+    const res = await fetch(buildCacheBustedUrl(dataJsonUrl), { cache: 'no-store' });
     if (res.ok) baseData = await res.json();
   } catch (err) {
     console.warn('data.json 読み込み失敗:', err);
+  }
+
+  if (GAS_API_URL && shouldForceRefresh) {
+    try {
+      const sheetData = await fetchSheetTravelData(GAS_API_URL);
+      if (sheetData && (sheetData.cities.length > 0 || sheetData.countries.length > 0)) {
+        return sheetData;
+      }
+    } catch (err) {
+      console.warn('GAS 強制更新失敗（キャッシュへフォールバック）:', err);
+    }
   }
 
   const cachedSheet = loadSheetCache();
