@@ -51,6 +51,7 @@ const globe = createGlobe({
 });
 
 function selectCity(city, shouldFocus = true, highlightCity = true) {
+  globe.clearSearchPin?.();
   activeExternalCity = null;
   activeCityKey = city ? getCityDedupKey(city) : null;
   activeCountryCode = city?.country_code ? String(city.country_code).toUpperCase() : null;
@@ -61,6 +62,7 @@ function selectCity(city, shouldFocus = true, highlightCity = true) {
 }
 
 function selectCountry(country) {
+  globe.clearSearchPin?.();
   activeExternalCity = null;
   activeCountryCode = country?.country_code ? String(country.country_code).toUpperCase() : null;
   globe.setActiveCountry?.(activeCountryCode);
@@ -179,6 +181,7 @@ function focusExternalPlace(place) {
   activeCountryCode = place.country_code ? String(place.country_code).toUpperCase() : null;
   globe.setActiveCountry?.(activeCountryCode);
   panelMode = isCountry ? 'country' : 'external';
+  globe.setSearchPin?.({ lat: place.lat, lng: place.lng, label: place.label });
   globe.focusCity(virtualCity);
 
   const matchedCountry = (travelData.countries || []).find(
@@ -486,6 +489,20 @@ function getInitialCityFromQuery(data) {
   return null;
 }
 
+function clearReturnQueryParams() {
+  const url = new URL(window.location.href);
+  let changed = false;
+  ['id', 'key', 'city'].forEach((name) => {
+    if (url.searchParams.has(name)) {
+      url.searchParams.delete(name);
+      changed = true;
+    }
+  });
+  if (changed) {
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  }
+}
+
 function applyTravelData(nextData, { isBackground = false } = {}) {
   travelData = nextData;
   globe.renderPins(travelData.cities, travelData.countries);
@@ -494,13 +511,21 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
     const extKey = getCityDedupKey(activeExternalCity);
     const nowVisited = (travelData.cities || []).find((c) => getCityDedupKey(c) === extKey);
     if (nowVisited) {
+      globe.clearSearchPin?.();
       activeExternalCity = null;
       activeCityKey = extKey;
-      activeCountryCode = nowVisited.country_code ? String(nowVisited.country_code).toUpperCase() : null;
+      activeCountryCode = nowVisited.country_code
+        ? String(nowVisited.country_code).toUpperCase()
+        : null;
       globe.setActiveCountry?.(activeCountryCode);
       panelMode = 'city';
       panel.render(travelData, nowVisited, { highlightCity: true, mode: 'city' });
     } else if (!isBackground) {
+      globe.setSearchPin?.({
+        lat: activeExternalCity.lat,
+        lng: activeExternalCity.lng,
+        label: activeExternalCity.city_name
+      });
       panel.render(travelData, activeExternalCity, { highlightCity: true, mode: 'city' });
     }
 
@@ -553,7 +578,9 @@ async function init() {
   if (queryCity) {
     activeExternalCity = null;
     activeCityKey = getCityDedupKey(queryCity);
-    activeCountryCode = queryCity.country_code ? String(queryCity.country_code).toUpperCase() : null;
+    activeCountryCode = queryCity.country_code
+      ? String(queryCity.country_code).toUpperCase()
+      : null;
     panelMode = 'city';
   }
 
@@ -563,6 +590,7 @@ async function init() {
     globe.setActiveCountry?.(activeCountryCode);
     globe.focusCity(queryCity);
     panel.render(initialData, queryCity, { highlightCity: true, mode: 'city' });
+    clearReturnQueryParams();
   }
 }
 

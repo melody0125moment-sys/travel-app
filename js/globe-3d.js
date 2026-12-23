@@ -163,6 +163,132 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
   let activeCountryCode = null;
   let activeCityKey = null;
 
+  // 検索結果用の赤オレンジ地図ピン
+  const searchPinGroup = new THREE.Group();
+  globeGroup.add(searchPinGroup);
+  let searchPinRing = null;
+  let searchPinSprite = null;
+  let searchPinLabelObj = null;
+
+  function createMapPinTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 160;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // しずく型ピン本体（先端が y=154 に来るように描画）
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(64, 154);
+    ctx.bezierCurveTo(64, 154, 24, 98, 24, 62);
+    ctx.arc(64, 62, 40, Math.PI, 0, false);
+    ctx.bezierCurveTo(104, 98, 64, 154, 64, 154);
+    ctx.closePath();
+
+    const grad = ctx.createLinearGradient(0, 20, 0, 154);
+    grad.addColorStop(0, '#ff7a45');
+    grad.addColorStop(1, '#ea431c');
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.stroke();
+    ctx.restore();
+
+    // 内側の丸穴
+    ctx.beginPath();
+    ctx.arc(64, 62, 13, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  const searchPinTexture = createMapPinTexture();
+
+  function clearSearchPin() {
+    while (searchPinGroup.children.length) {
+      searchPinGroup.remove(searchPinGroup.children[0]);
+    }
+    searchPinRing = null;
+    searchPinSprite = null;
+    searchPinLabelObj = null;
+  }
+
+  function setSearchPin({ lat, lng, label = '' } = {}) {
+    clearSearchPin();
+    const latNum = Number(lat);
+    const lngNum = Number(lng);
+    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) return;
+
+    const normal = latLngToVector3(latNum, lngNum, 1).normalize();
+    const surfacePos = normal.clone().multiplyScalar(GLOBE_RADIUS + 1.5);
+
+    // 足元のリング（先端の真下に合わせる）
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(1.3, 2.0, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xff6b3d,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85
+      })
+    );
+    ring.position.copy(surfacePos);
+    ring.lookAt(new THREE.Vector3(0, 0, 0));
+    searchPinGroup.add(ring);
+    searchPinRing = ring;
+
+    if (searchPinTexture) {
+      const spriteMat = new THREE.SpriteMaterial({
+        map: searchPinTexture,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false
+      });
+      const sprite = new THREE.Sprite(spriteMat);
+      // 下端（先端）を anchor にして、surfacePos から外へ立てる
+      sprite.center.set(0.5, 0.04);
+      sprite.position.copy(surfacePos);
+      sprite.scale.set(7.2, 9.0, 1);
+      searchPinGroup.add(sprite);
+      searchPinSprite = sprite;
+    }
+
+   if (label) {
+      const el = document.createElement('div');
+      el.style.pointerEvents = 'none';
+
+      const pill = document.createElement('span');
+      pill.className = 'country-label is-visited';
+      pill.textContent = label;
+      pill.style.display = 'inline-block';
+      pill.style.background = 'rgba(234, 67, 28, 0.92)';
+      pill.style.color = '#ffffff';
+      pill.style.border = '1px solid rgba(255, 255, 255, 0.75)';
+      pill.style.padding = '1px 7px';
+      pill.style.borderRadius = '999px';
+      pill.style.fontSize = '10px';
+      pill.style.fontWeight = '700';
+      pill.style.whiteSpace = 'nowrap';
+      pill.style.transform = 'translateY(-450%)';
+
+      el.appendChild(pill);
+
+      const obj = new CSS2DObject(el);
+      obj.position.copy(normal.clone().multiplyScalar(GLOBE_RADIUS + 8.5));
+      searchPinGroup.add(obj);
+      searchPinLabelObj = obj;
+    }
+  }
+
   function getCityKey(city) {
     return String(city?.city_id || `${city?.country_code || ''}:${city?.city_name_en || city?.city_name || ''}`);
   }
@@ -377,6 +503,7 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     if (hits.length > 0 && onPinSelect) {
       const hitData = hits[0].object.userData;
       if (hitData?.city) {
+        clearSearchPin();
         activeCountryCode = hitData.city.country_code
           ? String(hitData.city.country_code).toUpperCase()
           : null;
@@ -390,10 +517,13 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
   document.getElementById('btn-reset-view')?.addEventListener('click', () => {
     const prevCountryCode = activeCountryCode ? String(activeCountryCode).toUpperCase() : null;
     activeCityKey = null;
+    clearSearchPin();
     updatePinVisibility();
     cameraAnim = {
       startPos: camera.position.clone(),
-      endPos: prevCountryCode ? getCountryOverviewCamPos(prevCountryCode, 350) : getJapanOverviewCamPos(350),
+      endPos: prevCountryCode
+        ? getCountryOverviewCamPos(prevCountryCode, 350)
+        : getJapanOverviewCamPos(350),
       progress: 0
     };
     onResetClick?.(prevCountryCode);
@@ -406,6 +536,10 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
       const worldPos = obj.getWorldPosition(new THREE.Vector3()).normalize();
       obj.visible = worldPos.dot(camDir) > 0.25 && dist < 220;
     });
+    if (searchPinLabelObj) {
+      const worldPos = searchPinLabelObj.getWorldPosition(new THREE.Vector3()).normalize();
+      searchPinLabelObj.visible = worldPos.dot(camDir) > 0.15;
+    }
   }
 
   function animate(now = 0) {
@@ -426,6 +560,9 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
       item.ring.scale.setScalar(isSelected ? pulse : 1);
       item.ring.material.color.setHex(isSelected ? 0xfacc15 : 0xffffff);
     });
+    if (searchPinRing) {
+      searchPinRing.scale.setScalar(1 + Math.sin(now * 0.008) * 0.25);
+    }
 
     renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
@@ -490,5 +627,5 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     } catch (_) {}
   }
 
-  return { renderPins, focusCity, focusCountry, setActiveCountry, loadEarthAssets };
+  return { renderPins, focusCity, focusCountry, setActiveCountry, setSearchPin, clearSearchPin, loadEarthAssets };
 }
