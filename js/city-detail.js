@@ -18,6 +18,7 @@ let currentCity = null;
 let currentVisits = [];
 let pendingDeleteTarget = null; // { type: 'city' } | { type: 'visit', visit, displayIndex, element }
 let isBoundActions = false;
+let lastRenderedSignature = '';
 
 function formatStateLabelEn(place, country) {
   const cc = String(place?.country_code || country?.country_code || '').toUpperCase();
@@ -103,6 +104,19 @@ function countUniqueCityPhotos(city, visits) {
   });
   (city?.spots || []).forEach((s) => addPhotos(s?.photos));
   return urls.size;
+}
+
+function buildCitySignature(city, visits) {
+  const photoCount = countUniqueCityPhotos(city, visits);
+  const visitSig = (visits || [])
+    .map((v) => {
+      const spots = Array.isArray(v?.spots) ? v.spots : [];
+      const spotPhotos = spots.reduce((sum, s) => sum + (Array.isArray(s?.photos) ? s.photos.length : 0), 0);
+      const vPhotos = Array.isArray(v?.photos) ? v.photos.length : 0;
+      return `${v?.visit_id || v?.visit_start || ''}:${spots.length}:${spotPhotos}:${vPhotos}:${v?.summary || ''}`;
+    })
+    .join('|');
+  return `${city?.city_id || ''}|${photoCount}|${visitSig}`;
 }
 
 function hideSummaryMetaLines() {
@@ -413,6 +427,7 @@ function renderVisitTimeline(city, visits) {
 
       spotGroups.forEach((g) => {
         const gDetails = document.createElement('details');
+        gDetails.dataset.spotType = g.type;
         gDetails.style.borderRadius = '8px';
         gDetails.style.border = '1px solid rgba(148, 163, 184, 0.18)';
         gDetails.style.background = 'rgba(2, 6, 23, 0.35)';
@@ -608,6 +623,7 @@ function bindCityActions() {
           typeof targetIndex === 'number' ? v._originalIndex !== targetIndex : i !== target.displayIndex
         );
         currentCity.visits = currentVisits;
+        lastRenderedSignature = '';
         document.getElementById('city-visits').textContent = `${currentVisits.length}回`;
         document.getElementById('city-photo-count').textContent = `${countUniqueCityPhotos(currentCity, currentVisits)}枚`;
         renderVisitTimeline(currentCity, currentVisits);
@@ -630,7 +646,7 @@ function bindCityActions() {
   });
 }
 
-function renderCityData(travelData, { preserveOpenVisits = false } = {}) {
+function renderCityData(travelData, { preserveOpenVisits = false, skipIfUnchanged = false } = {}) {
   const params = new URLSearchParams(window.location.search);
   const idParam = params.get('id');
   const keyParam = params.get('key');
@@ -646,20 +662,31 @@ function renderCityData(travelData, { preserveOpenVisits = false } = {}) {
     return;
   }
 
+  const visits = getSortedVisits(city);
+  const nextSignature = buildCitySignature(city, visits);
+  if (skipIfUnchanged && nextSignature && nextSignature === lastRenderedSignature) {
+    return;
+  }
+
   const openVisitKeys = new Set();
+  const openSpotTypeKeys = new Set();
   if (preserveOpenVisits) {
-    document.querySelectorAll('#city-visit-timeline details[open]').forEach((el) => {
+    document.querySelectorAll('#city-visit-timeline > div > details[open]').forEach((el) => {
       const k = el.dataset.visitId || el.dataset.visitIndex;
       if (k) openVisitKeys.add(k);
+      el.querySelectorAll('details[data-spot-type][open]').forEach((sub) => {
+        const st = sub.dataset.spotType;
+        if (k && st) openSpotTypeKeys.add(`${k}::${st}`);
+      });
     });
   }
 
   currentCity = city;
+  currentVisits = visits;
+  lastRenderedSignature = nextSignature;
   syncEditLink(city);
   bindCityActions();
 
-  const visits = getSortedVisits(city);
-  currentVisits = visits;
   const visitCount = visits.length > 0 ? visits.length : Number(city.visit_count) || 0;
   const photoCount = countUniqueCityPhotos(city, visits);
 
@@ -684,10 +711,14 @@ function renderCityData(travelData, { preserveOpenVisits = false } = {}) {
   renderSpots(city.spots || []);
   renderPhotos(city.photos || []);
 
-  if (preserveOpenVisits && openVisitKeys.size) {
-    document.querySelectorAll('#city-visit-timeline details').forEach((el) => {
+  if (preserveOpenVisits && (openVisitKeys.size || openSpotTypeKeys.size)) {
+    document.querySelectorAll('#city-visit-timeline > div > details').forEach((el) => {
       const k = el.dataset.visitId || el.dataset.visitIndex;
       if (k && openVisitKeys.has(k)) el.open = true;
+      el.querySelectorAll('details[data-spot-type]').forEach((sub) => {
+        const st = sub.dataset.spotType;
+        if (k && st && openSpotTypeKeys.has(`${k}::${st}`)) sub.open = true;
+      });
     });
   } else {
     openRequestedVisitFromUrl();
@@ -704,18 +735,23 @@ async function init() {
   } catch (_) {}
 
   const travelData = await loadTravelData('../data.json', {
+    forceRefresh: hadForceFlag,
     onBackgroundUpdate: (latestData) => {
-      renderCityData(latestData, { preserveOpenVisits: true });
+      renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
     }
   });
   renderCityData(travelData);
 
   if (hadForceFlag) {
-    window.setTimeout(() => {
-      void loadTravelData('../data.json', { forceRefresh: true }).then((latestData) => {
-        if (latestData) renderCityData(latestData, { preserveOpenVisits: true });
-      });
-    }, 1800);
+    [1500, 3500].forEach((delay) => {
+      window.setTimeout(() => {
+        void loadTravelData('../data.json', { forceRefresh: true }).then((latestData) => {
+          if (latestData) {
+            renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
+          }
+        });
+      }, delay);
+    });
   }
 }
 
@@ -724,10 +760,12 @@ window.addEventListener('pageshow', (e) => {
     void loadTravelData('../data.json', {
       forceRefresh: true,
       onBackgroundUpdate: (latestData) => {
-        renderCityData(latestData, { preserveOpenVisits: true });
+        renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
       }
     }).then((latestData) => {
-      if (latestData) renderCityData(latestData, { preserveOpenVisits: true });
+      if (latestData) {
+        renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
+      }
     });
   }
 });
