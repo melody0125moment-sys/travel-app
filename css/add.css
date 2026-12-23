@@ -82,28 +82,40 @@
   flex-shrink: 0;
 }
 
+#spot-list {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
 .spot-entry-card {
+  width: 100%;
+  box-sizing: border-box;
   border: 1px solid var(--border-light);
-  border-radius: 12px;
-  padding: 12px;
+  border-radius: 14px;
+  padding: 18px;
   background: rgba(255, 255, 255, 0.04);
-  margin-bottom: 10px;
+  margin-bottom: 0;
 }
 
 .spot-entry-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 10px;
+  margin-bottom: 14px;
   font-size: 12px;
 }
 
 .spot-photos-mini {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
+  gap: 10px;
+  margin-top: 4px;
+  margin-bottom: 16px;
 }
 
 .spot-photos-mini img {
@@ -346,36 +358,6 @@
   font-size: 11px;
 }
 
-#spot-list {
-  list-style: none;
-  padding: 0;
-  margin: 10px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.spot-entry-card {
-  margin-bottom: 0;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-#spot-list {
-  list-style: none;
-  padding: 0;
-  margin: 10px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.spot-entry-card {
-  margin-bottom: 0;
-  width: 100%;
-  box-sizing: border-box;
-}
-
 .spot-title-wrap {
   display: inline-flex;
   align-items: center;
@@ -401,17 +383,28 @@
   color: var(--text-white);
 }
 
+.spot-memo-label {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--accent-ice);
+}
+
 .spot-memo-input {
   width: 100%;
   box-sizing: border-box;
-  margin-top: 8px;
-  padding: 8px 11px;
+  margin-top: 6px;
+  padding: 9px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-light);
   background: rgba(4, 8, 20, 0.65);
   color: var(--text-white);
   font-size: 12px;
   font-family: inherit;
+}
+
+.spot-memo-label + .spot-memo-input {
+  margin-top: 6px;
 }
 
 .photo-preview-grid--compact {
@@ -433,15 +426,4 @@
   top: 5px;
   right: 5px;
   font-size: 13px;
-}
-
-.spot-memo-label {
-  display: block;
-  margin-top: 8px;
-  font-size: 11px;
-  color: var(--accent-ice);
-}
-
-.spot-memo-label + .spot-memo-input {
-  margin-top: 4px;
 }

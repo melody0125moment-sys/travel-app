@@ -445,6 +445,10 @@ function renderSpots() {
   const ul = document.getElementById('spot-list');
   if (!ul) return;
   ul.innerHTML = '';
+  ul.style.display = 'flex';
+  ul.style.flexDirection = 'column';
+  ul.style.gap = '14px';
+  ul.style.marginTop = '14px';
 
   state.spots.forEach((s, idx) => {
     const linked = state.photos
@@ -453,6 +457,10 @@ function renderSpots() {
 
     const card = document.createElement('li');
     card.className = 'spot-entry-card';
+    card.style.padding = '16px';
+    card.style.display = 'flex';
+    card.style.flexDirection = 'column';
+    card.style.gap = '12px';
 
     const head = document.createElement('div');
     head.className = 'spot-entry-head';
@@ -509,24 +517,12 @@ function renderSpots() {
     head.appendChild(actions);
     card.appendChild(head);
 
-    const memoLabel = document.createElement('label');
-    memoLabel.className = 'spot-memo-label';
-    memoLabel.textContent = '訪問メモ';
-
-    const memoInput = document.createElement('input');
-    memoInput.type = 'text';
-    memoInput.className = 'spot-memo-input';
-    memoInput.value = s.memo || '';
-    memoInput.setAttribute('aria-label', `${s.name}の訪問メモ`);
-    memoInput.oninput = () => {
-      state.spots[idx].memo = memoInput.value;
-    };
-    card.appendChild(memoLabel);
-    card.appendChild(memoInput);
-
+    // 1. 写真を先に表示
     if (linked.length) {
       const miniGrid = document.createElement('div');
       miniGrid.className = 'spot-photos-mini';
+      miniGrid.style.marginTop = '2px';
+      miniGrid.style.marginBottom = '2px';
       linked.forEach(({ photo, photoIdx }) => {
         const thumb = document.createElement('div');
         thumb.className = 'spot-photo-thumb';
@@ -551,6 +547,29 @@ function renderSpots() {
       });
       card.appendChild(miniGrid);
     }
+
+    // 2. そのあとに訪問メモ
+    const memoWrap = document.createElement('div');
+    memoWrap.style.display = 'flex';
+    memoWrap.style.flexDirection = 'column';
+    memoWrap.style.gap = '6px';
+
+    const memoLabel = document.createElement('label');
+    memoLabel.className = 'spot-memo-label';
+    memoLabel.textContent = '訪問メモ';
+
+    const memoInput = document.createElement('input');
+    memoInput.type = 'text';
+    memoInput.className = 'spot-memo-input';
+    memoInput.value = s.memo || '';
+    memoInput.setAttribute('aria-label', `${s.name}の訪問メモ`);
+    memoInput.oninput = () => {
+      state.spots[idx].memo = memoInput.value;
+    };
+
+    memoWrap.appendChild(memoLabel);
+    memoWrap.appendChild(memoInput);
+    card.appendChild(memoWrap);
 
     ul.appendChild(card);
   });
