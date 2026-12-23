@@ -460,6 +460,32 @@ searchInput?.addEventListener('input', () => {
   }
 });
 
+function getInitialCityFromQuery(data) {
+  const params = new URLSearchParams(window.location.search);
+  const id = (params.get('id') || '').trim();
+  const key = (params.get('key') || '').trim();
+  const cityParam = (params.get('city') || '').trim().toLowerCase();
+  const cities = data?.cities || [];
+
+  if (id) {
+    const byId = cities.find((c) => String(c.city_id || '') === id);
+    if (byId) return byId;
+  }
+  if (key) {
+    const byKey = cities.find((c) => getCityDedupKey(c) === key);
+    if (byKey) return byKey;
+  }
+  if (cityParam) {
+    const byName = cities.find(
+      (c) =>
+        String(c.city_name || '').toLowerCase() === cityParam ||
+        String(c.city_name_en || '').toLowerCase() === cityParam
+    );
+    if (byName) return byName;
+  }
+  return null;
+}
+
 function applyTravelData(nextData, { isBackground = false } = {}) {
   travelData = nextData;
   globe.renderPins(travelData.cities, travelData.countries);
@@ -522,7 +548,22 @@ async function init() {
       void applyTravelData(latestData, { isBackground: true });
     }
   });
+
+  const queryCity = getInitialCityFromQuery(initialData);
+  if (queryCity) {
+    activeExternalCity = null;
+    activeCityKey = getCityDedupKey(queryCity);
+    activeCountryCode = queryCity.country_code ? String(queryCity.country_code).toUpperCase() : null;
+    panelMode = 'city';
+  }
+
   await applyTravelData(initialData, { isBackground: false });
+
+  if (queryCity) {
+    globe.setActiveCountry?.(activeCountryCode);
+    globe.focusCity(queryCity);
+    panel.render(initialData, queryCity, { highlightCity: true, mode: 'city' });
+  }
 }
 
 init();

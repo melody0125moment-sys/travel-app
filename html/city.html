@@ -15,7 +15,7 @@
       <h1>VOYAGE LOG</h1>
     </a>
     <div class="action-buttons">
-      <a href="../index.html" class="btn-ghost">← 地球儀へ戻る</a>
+      <a id="btn-back-to-globe" href="../index.html" class="btn-ghost">← 地球儀へ戻る</a>
       <a href="add.html" class="btn-primary">＋ 記録を追加</a>
     </div>
   </header>
@@ -65,6 +65,21 @@
     </div>
   </div>
 
+  <script>
+    (() => {
+      const params = new URLSearchParams(window.location.search);
+      const nextParams = new URLSearchParams();
+      const id = (params.get('id') || '').trim();
+      const key = (params.get('key') || '').trim();
+      if (id) nextParams.set('id', id);
+      if (key) nextParams.set('key', key);
+      const qs = nextParams.toString();
+      const backLink = document.getElementById('btn-back-to-globe');
+      if (backLink && qs) {
+        backLink.href = `../index.html?${qs}`;
+      }
+    })();
+  </script>
   <script type="module" src="../js/city-detail.js"></script>
 </body>
 </html>
