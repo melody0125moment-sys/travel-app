@@ -65,6 +65,10 @@ const state = {
 
 const form = document.getElementById('record-form');
 const statusMsg = document.getElementById('status-msg');
+const geocodeInput = document.getElementById('geocode_query');
+if (geocodeInput && !geocodeInput.placeholder) {
+  geocodeInput.placeholder = '日本語または英語で検索してください';
+}
 
 function setStatus(text, isError = false) {
   if (!statusMsg) return;
@@ -275,6 +279,48 @@ function resolvePlaceType(fd, cityName, cityNameEn) {
   return 'city';
 }
 
+function pickLocalizedName(item, addr, langs = ['ja', 'en']) {
+  const nd = item?.namedetails || {};
+  for (const lang of langs) {
+    const v = nd[`name:${lang}`];
+    if (v && String(v).trim()) return String(v).trim();
+  }
+  return (
+    item?.name ||
+    addr?.island ||
+    addr?.archipelago ||
+    addr?.city ||
+    addr?.town ||
+    addr?.village ||
+    addr?.municipality ||
+    (item?.display_name || '').split(',')[0].trim()
+  );
+}
+
+function buildFallbackQueries(rawQuery) {
+  const q = rawQuery.trim();
+  const queries = [q];
+
+  if (/(諸島|列島)$/.test(q)) {
+    const base = q.replace(/(諸島|列島)$/, '');
+    queries.push(`${base}島`, base);
+  }
+  if (/島$/.test(q) && q.length > 1) {
+    queries.push(q.replace(/島$/, ''));
+  }
+  return Array.from(new Set(queries.filter(Boolean)));
+}
+
+function isFacilityLikeName(name) {
+  return /\b(city hall|town hall|municipality|station|airport|terminal|hospital|school|university)\b|市役所|区役所|役場|駅|空港/i.test(
+    String(name || '')
+  );
+}
+
+function isSeaOrWaterName(name) {
+  return /\b(sea|ocean|bay|gulf|strait|channel)\b|海$|湾$|海峡$/i.test(String(name || '').trim());
+}
+
 async function fetchNominatim(query, lang = 'ja,en') {
   const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1&accept-language=${encodeURIComponent(lang)}&limit=6&q=${encodeURIComponent(query)}`;
   const res = await fetch(url);
@@ -312,12 +358,25 @@ async function fetchPhoton(query) {
 async function searchPlaces(rawQuery) {
   const q = rawQuery.trim();
   if (!q) return [];
-  try {
-    const items = await fetchNominatim(q, 'ja,en');
-    if (items.length) return items;
-  } catch (err) {
-    console.warn('Nominatim fallback:', err);
+
+  const candidates = buildFallbackQueries(q);
+
+  for (const query of candidates) {
+    try {
+      const jaItems = await fetchNominatim(query, 'ja,en');
+      if (jaItems.length) return jaItems;
+    } catch (err) {
+      console.warn('Nominatim (ja,en) fallback:', err);
+    }
+
+    try {
+      const enItems = await fetchNominatim(query, 'en');
+      if (enItems.length) return enItems;
+    } catch (err) {
+      console.warn('Nominatim (en) fallback:', err);
+    }
   }
+
   return fetchPhoton(q);
 }
 
@@ -336,31 +395,31 @@ async function applyCandidateToForm(item) {
   const addr = item.address || {};
   const cc = (addr.country_code || '').toUpperCase();
   const placeType = classifyPlaceType(item);
-  const primaryName =
+
+  const rawQuery = String(document.getElementById('geocode_query')?.value || '').trim();
+  const isAsciiQuery = /^[a-zA-Z0-9\s.'-]+$/.test(rawQuery);
+
+  const primaryNameJa = pickLocalizedName(item, addr, ['ja']) || item.name || rawQuery;
+  const primaryNameEn =
+    pickLocalizedName(item, addr, ['en']) ||
+    (isAsciiQuery ? rawQuery : '') ||
     item.name ||
-    addr.island ||
-    addr.city ||
-    addr.town ||
-    addr.village ||
-    (item.display_name || '').split(',')[0].trim();
+    primaryNameJa;
 
   document.getElementById('country_code').value = cc || 'PH';
   const regionEl = document.getElementById('region');
   if (regionEl && REGION_BY_COUNTRY[cc]) regionEl.value = REGION_BY_COUNTRY[cc];
 
-  const countryNameJa = addr.country || '';
+  const countryNameJa = item.namedetails?.['name:ja'] || addr.country || '';
   const countryNameEn = COUNTRY_NAME_EN[cc] || '';
 
-  const stateJa = String(addr.state || '').trim();
+  const stateJa = String(addr.state || addr.region || '').trim();
   let stateEn = '';
-
-  const cityNameEnBase =
-    item.namedetails?.['name:en'] || addr.island || addr.city || primaryName;
 
   document.getElementById('country_name').value = countryNameJa;
   document.getElementById('country_name_en').value = countryNameEn;
-  document.getElementById('city_name').value = primaryName;
-  document.getElementById('city_name_en').value = cityNameEnBase;
+  document.getElementById('city_name').value = primaryNameJa;
+  document.getElementById('city_name_en').value = primaryNameEn;
 
   const stateEl = document.getElementById('state');
   const stateEnEl = document.getElementById('state_en');
@@ -386,24 +445,29 @@ async function applyCandidateToForm(item) {
     const rev = await fetchEnglishAddressByCoords(latNum, lngNum);
     const revAddr = rev?.address || {};
     const revCountryEn = COUNTRY_NAME_EN[cc] || revAddr.country || countryNameEn;
-    const revStateEn = String(revAddr.state || '').trim();
-    const revCityEn =
-      revAddr.island ||
-      revAddr.city ||
-      revAddr.town ||
-      revAddr.village ||
-      cityNameEnBase;
-    const cleanedCityEn = /\bcity hall\b/i.test(revCityEn)
-      ? (revAddr.state || primaryName)
-      : revCityEn;
+    const revStateEn = String(revAddr.state || revAddr.region || '').trim();
 
     if (revCountryEn && document.getElementById('country_name_en')) {
       document.getElementById('country_name_en').value = revCountryEn;
     }
-    if (cleanedCityEn && document.getElementById('city_name_en')) {
-      document.getElementById('city_name_en').value = cleanedCityEn;
+
+    // すでに候補由来の英語名がある場合は、施設名・海域名・空欄のときだけ逆ジオで補完
+    const currentEn = String(document.getElementById('city_name_en')?.value || '').trim();
+    const shouldReplaceEn = !currentEn || isFacilityLikeName(currentEn) || isSeaOrWaterName(currentEn);
+    if (shouldReplaceEn) {
+      const revCityEn =
+        placeType === 'island'
+          ? revAddr.island || rev?.namedetails?.['name:en'] || primaryNameEn
+          : revAddr.city || revAddr.town || revAddr.village || rev?.namedetails?.['name:en'] || primaryNameEn;
+      const cleanedCityEn = isFacilityLikeName(revCityEn)
+        ? (primaryNameEn || revStateEn || primaryNameJa)
+        : revCityEn;
+      if (cleanedCityEn && document.getElementById('city_name_en')) {
+        document.getElementById('city_name_en').value = cleanedCityEn;
+      }
     }
-    if (revStateEn) {
+
+    if (revStateEn && !stateEnEl?.value) {
       stateEn = revStateEn;
       if (stateEnEl) stateEnEl.value = revStateEn;
       if (form) form.dataset.stateEn = revStateEn;
