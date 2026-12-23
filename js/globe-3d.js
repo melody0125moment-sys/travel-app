@@ -179,7 +179,6 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // しずく型ピン本体（先端が y=154 に来るように描画）
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(64, 154);
@@ -199,7 +198,6 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     ctx.stroke();
     ctx.restore();
 
-    // 内側の丸穴
     ctx.beginPath();
     ctx.arc(64, 62, 13, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
@@ -231,9 +229,8 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     const normal = latLngToVector3(latNum, lngNum, 1).normalize();
     const surfacePos = normal.clone().multiplyScalar(GLOBE_RADIUS + 1.5);
 
-    // 足元のリング（先端の真下に合わせる）
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.3, 2.0, 24),
+      new THREE.RingGeometry(1.0, 1.55, 24),
       new THREE.MeshBasicMaterial({
         color: 0xff6b3d,
         side: THREE.DoubleSide,
@@ -254,15 +251,14 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
         depthWrite: false
       });
       const sprite = new THREE.Sprite(spriteMat);
-      // 下端（先端）を anchor にして、surfacePos から外へ立てる
       sprite.center.set(0.5, 0.04);
       sprite.position.copy(surfacePos);
-      sprite.scale.set(7.2, 9.0, 1);
+      sprite.scale.set(6.0, 7.5, 1);
       searchPinGroup.add(sprite);
       searchPinSprite = sprite;
     }
 
-   if (label) {
+    if (label) {
       const el = document.createElement('div');
       el.style.pointerEvents = 'none';
 
@@ -293,22 +289,22 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     return String(city?.city_id || `${city?.country_code || ''}:${city?.city_name_en || city?.city_name || ''}`);
   }
 
-  function createPinVisual(lat, lng, { radius = 1.9, ringInner = 2.7, ringOuter = 3.8, color = 0xfacc15, userData }) {
+  function createPinVisual(lat, lng, { radius = 0.8, ringInner = 1.15, ringOuter = 1.65, color = 0xfacc15, userData }) {
     const pos = latLngToVector3(lat, lng, GLOBE_RADIUS + 1.8);
     const dot = new THREE.Mesh(
-      new THREE.SphereGeometry(radius, 16, 16),
+      new THREE.SphereGeometry(radius, 12, 12),
       new THREE.MeshBasicMaterial({ color })
     );
     dot.position.copy(pos);
     dot.userData = userData;
 
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(ringInner, ringOuter, 24),
+      new THREE.RingGeometry(ringInner, ringOuter, 20),
       new THREE.MeshBasicMaterial({
         color: 0xffffff,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.95
+        opacity: 0.92
       })
     );
     ring.position.copy(pos);
@@ -378,9 +374,9 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     countryGroups.forEach((group) => {
       const isMulti = group.cities.length > 1;
       const visual = createPinVisual(group.lat, group.lng, {
-        radius: isMulti ? 2.6 : 2.1,
-        ringInner: isMulti ? 3.5 : 2.8,
-        ringOuter: isMulti ? 4.9 : 3.9,
+        radius: isMulti ? 0.95 : 0.75,
+        ringInner: isMulti ? 1.3 : 1.05,
+        ringOuter: isMulti ? 1.85 : 1.5,
         color: 0x38bdf8,
         userData: { kind: 'country', countryCode: group.country_code, city: group.representative }
       });
@@ -390,9 +386,9 @@ export function createGlobe({ container, onPinSelect, onResetClick }) {
     cachedCities.forEach((city) => {
       const key = getCityKey(city);
       const visual = createPinVisual(city.lat, city.lng, {
-        radius: 1.8,
-        ringInner: 2.5,
-        ringOuter: 3.5,
+        radius: 0.62,
+        ringInner: 0.88,
+        ringOuter: 1.28,
         color: 0xfacc15,
         userData: { kind: 'city', cityKey: key, city }
       });
