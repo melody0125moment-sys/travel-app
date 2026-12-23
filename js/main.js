@@ -51,6 +51,13 @@ function selectCountry(country) {
 const searchInput = document.getElementById('search-input');
 const searchResults = document.getElementById('search-results');
 
+document.addEventListener('click', (e) => {
+  if (!searchResults || searchResults.classList.contains('hidden')) return;
+  const target = e.target;
+  if (target === searchInput || searchResults.contains(target)) return;
+  searchResults.classList.add('hidden');
+});
+
 searchInput?.addEventListener('input', () => {
   const q = searchInput.value.trim().toLowerCase();
   if (!q) {

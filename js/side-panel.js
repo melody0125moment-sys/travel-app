@@ -1,5 +1,79 @@
 import { getCityDedupKey, getUniqueCountryCities } from './travel-data.js';
 
+function formatVisitDateJp(raw) {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  const match = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (match) {
+    return `${Number(match[1])}年${Number(match[2])}月${Number(match[3])}日`;
+  }
+
+  const d = new Date(str);
+  if (Number.isNaN(d.getTime())) return str;
+
+  const jst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
+  return `${jst.getUTCFullYear()}年${jst.getUTCMonth() + 1}月${jst.getUTCDate()}日`;
+}
+
+function parseVisitSortKey(raw) {
+  if (!raw) return Number.POSITIVE_INFINITY;
+  const str = String(raw).trim();
+  const match = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (match) {
+    return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  const time = Date.parse(str);
+  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
+}
+
+function extractCityVisits(city) {
+  const cityName = city?.city_name || city?.city_name_en || '';
+  const rawVisits = Array.isArray(city?.visits) ? city.visits : [];
+
+  if (rawVisits.length) {
+    return rawVisits.map((v) => ({
+      ...v,
+      city_name: v?.city_name || cityName
+    }));
+  }
+
+  if (city?.visit_dates || city?.companions) {
+    const parts = String(city.visit_dates || '').split(/[〜～~]/);
+    return [
+      {
+        city_name: cityName,
+        visit_start: (parts[0] || '').trim(),
+        visit_end: (parts[1] || '').trim(),
+        companions: city.companions || ''
+      }
+    ];
+  }
+
+  return [];
+}
+
+function getSortedCityVisits(city) {
+  const visits = extractCityVisits(city);
+  visits.sort((a, b) => {
+    const ka = parseVisitSortKey(a?.visit_start || a?.taken_at || a?.visit_end);
+    const kb = parseVisitSortKey(b?.visit_start || b?.taken_at || b?.visit_end);
+    if (ka !== kb) return ka - kb;
+    return String(a?.city_name || '').localeCompare(String(b?.city_name || ''), 'ja');
+  });
+  return visits;
+}
+
+function getSortedCountryVisits(countryCities) {
+  const combined = (countryCities || []).flatMap((city) => extractCityVisits(city));
+  combined.sort((a, b) => {
+    const ka = parseVisitSortKey(a?.visit_start || a?.taken_at || a?.visit_end);
+    const kb = parseVisitSortKey(b?.visit_start || b?.taken_at || b?.visit_end);
+    if (ka !== kb) return ka - kb;
+    return String(a?.city_name || '').localeCompare(String(b?.city_name || ''), 'ja');
+  });
+  return combined;
+}
+
 export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } = {}) {
   function renderPhotos(containerId, photos) {
     const grid = document.getElementById(containerId);
@@ -57,26 +131,19 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       bar.style.display = 'flex';
       bar.style.flexWrap = 'wrap';
       bar.style.gap = '8px';
-      bar.style.margin = '0 0 18px';
-
-      const detailLink = document.createElement('a');
-      detailLink.id = 'btn-city-detail-link';
-      detailLink.className = 'btn-primary';
-      detailLink.textContent = '詳細を見る →';
-      applyCompactButtonStyle(detailLink);
+      bar.style.margin = '0 0 16px';
 
       const backBtn = document.createElement('button');
       backBtn.type = 'button';
       backBtn.id = 'btn-back-to-country';
       backBtn.className = 'btn-ghost';
-      backBtn.textContent = '国全体に戻る';
+      backBtn.textContent = '国を見る';
       applyCompactButtonStyle(backBtn);
 
-      bar.appendChild(detailLink);
       bar.appendChild(backBtn);
     } else {
-      bar.style.margin = '0 0 18px';
-      applyCompactButtonStyle(document.getElementById('btn-city-detail-link'));
+      bar.style.margin = '0 0 16px';
+      document.getElementById('btn-city-detail-link')?.remove();
       applyCompactButtonStyle(document.getElementById('btn-back-to-country'));
     }
 
@@ -98,9 +165,12 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
       row.style.alignItems = 'baseline';
       row.style.flexWrap = 'wrap';
       row.style.gap = '8px';
+      row.style.marginTop = '4px';
 
       nameEl.parentElement.insertBefore(row, nameEl);
       row.appendChild(nameEl);
+    } else {
+      row.style.marginTop = '4px';
     }
 
     let badge = document.getElementById('city-visit-label');
@@ -123,11 +193,11 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     return badge;
   }
 
-  function applyMemoSpacing(memoEl) {
-    if (!memoEl) return;
-    memoEl.style.marginTop = '14px';
-    memoEl.style.marginBottom = '18px';
-    memoEl.style.lineHeight = '1.65';
+  function applyBadgeSpacing(badgeEl) {
+    if (!badgeEl) return;
+    badgeEl.style.display = 'inline-flex';
+    badgeEl.style.alignItems = 'center';
+    badgeEl.style.marginBottom = '12px';
   }
 
   function hideStatCards() {
@@ -198,13 +268,173 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     if (heading) heading.style.display = visible ? '' : 'none';
   }
 
-  function setPhotosHeading(text, count) {
+  function setPhotosSectionVisible(visible, text = 'ALL COUNTRY PHOTOS', count = 0) {
     const grid = document.getElementById('country-photos');
-    if (!grid) return;
-    const heading = findSectionHeading(grid);
+    const heading =
+      document.getElementById('country-photos-title') || (grid ? findSectionHeading(grid) : null);
+
+    if (!visible) {
+      if (grid) {
+        grid.innerHTML = '';
+        grid.style.display = 'none';
+      }
+      if (heading) heading.style.display = 'none';
+      return;
+    }
+
+    if (grid) grid.style.display = '';
     if (heading) {
+      heading.style.display = '';
       heading.textContent = `${text} (${count}枚)`;
     }
+  }
+
+  function ensureCityTimelineSection(placement = 'before-photos') {
+    const cityListEl = document.getElementById('country-city-list');
+    const memoEl = document.getElementById('country-memo');
+    const photosGrid = document.getElementById('country-photos');
+    const anchor =
+      placement === 'after-cities' ? cityListEl?.nextElementSibling || photosGrid : photosGrid || memoEl;
+    const parent = cityListEl?.parentElement || anchor?.parentElement || getPanelRoot();
+    if (!parent) return null;
+
+    let wrap = document.getElementById('city-panel-timeline');
+    if (!wrap) {
+      wrap = document.createElement('section');
+      wrap.id = 'city-panel-timeline';
+      wrap.style.marginTop = '20px';
+      wrap.style.userSelect = 'none';
+      wrap.style.webkitUserSelect = 'none';
+    }
+
+    if (placement === 'after-cities' && cityListEl && cityListEl.parentElement === parent) {
+      if (wrap.previousElementSibling !== cityListEl) {
+        cityListEl.insertAdjacentElement('afterend', wrap);
+      }
+    } else if (anchor && anchor.parentElement === parent) {
+      if (wrap.nextElementSibling !== anchor) {
+        parent.insertBefore(wrap, anchor);
+      }
+    } else if (wrap.parentElement !== parent) {
+      parent.appendChild(wrap);
+    }
+
+    return wrap;
+  }
+
+  function renderTimelineSection({
+    titleText,
+    visits,
+    showCityName = false,
+    detailUrl = '',
+    placement = 'before-photos',
+    visible = true
+  }) {
+    const wrap = ensureCityTimelineSection(placement);
+    if (!wrap) return;
+
+    if (!visible) {
+      wrap.innerHTML = '';
+      wrap.style.display = 'none';
+      return;
+    }
+
+    wrap.style.display = '';
+    wrap.innerHTML = '';
+
+    const head = document.createElement('div');
+    head.style.display = 'flex';
+    head.style.alignItems = 'center';
+    head.style.justifyContent = 'space-between';
+    head.style.gap = '8px';
+    head.style.marginBottom = '10px';
+
+    const title = document.createElement('h3');
+    title.className = 'section-title';
+    title.style.margin = '0';
+    title.textContent = titleText;
+    head.appendChild(title);
+
+    if (detailUrl) {
+      const detailLink = document.createElement('a');
+      detailLink.href = detailUrl;
+      detailLink.className = 'btn-primary';
+      detailLink.textContent = '詳細を見る →';
+      applyCompactButtonStyle(detailLink);
+      head.appendChild(detailLink);
+    }
+
+    wrap.appendChild(head);
+
+    if (!visits.length) {
+      const empty = document.createElement('p');
+      empty.className = 'meta-item';
+      empty.style.margin = '0';
+      empty.style.fontSize = '12px';
+      empty.style.color = '#94a3b8';
+      empty.textContent = '訪問履歴はまだ登録されていません。';
+      wrap.appendChild(empty);
+      return;
+    }
+
+    const list = document.createElement('div');
+    list.style.display = 'flex';
+    list.style.flexDirection = 'column';
+    list.style.gap = '8px';
+
+    visits.forEach((v) => {
+      const row = document.createElement('div');
+      row.style.padding = '10px 12px';
+      row.style.borderRadius = '10px';
+      row.style.border = '1px solid rgba(148, 163, 184, 0.18)';
+      row.style.background = 'rgba(255, 255, 255, 0.04)';
+      row.style.fontSize = '12px';
+      row.style.lineHeight = '1.5';
+      row.style.color = '#e2e8f0';
+
+      const startLabel = formatVisitDateJp(v?.visit_start);
+      const endLabel = formatVisitDateJp(v?.visit_end);
+      const dateText =
+        endLabel && endLabel !== startLabel
+          ? `${startLabel} ～ ${endLabel}`
+          : startLabel || '日付未設定';
+
+      const topLine = document.createElement('div');
+      topLine.style.display = 'flex';
+      topLine.style.alignItems = 'center';
+      topLine.style.justifyContent = 'space-between';
+      topLine.style.gap = '8px';
+      topLine.style.fontWeight = '600';
+
+      const dateSpan = document.createElement('span');
+      dateSpan.textContent = dateText;
+      topLine.appendChild(dateSpan);
+
+      if (showCityName && v?.city_name) {
+        const cityTag = document.createElement('span');
+        cityTag.style.fontSize = '11px';
+        cityTag.style.fontWeight = '500';
+        cityTag.style.color = '#93c5fd';
+        cityTag.style.whiteSpace = 'nowrap';
+        cityTag.textContent = v.city_name;
+        topLine.appendChild(cityTag);
+      }
+
+      row.appendChild(topLine);
+
+      const companionsText = String(v?.companions || '').trim();
+      if (companionsText) {
+        const compSpan = document.createElement('div');
+        compSpan.style.marginTop = '2px';
+        compSpan.style.color = '#94a3b8';
+        compSpan.textContent = `同行者：${companionsText}`;
+        row.appendChild(compSpan);
+      }
+
+      list.appendChild(row);
+    });
+
+    wrap.appendChild(list);
   }
 
   function renderCityMenu(countryCities, activeCity, { onSelectCity } = {}) {
@@ -256,34 +486,31 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
     };
 
     const countryCities = getUniqueCountryCities(travelData, country.country_code);
-    const countryPhotos = countryCities.flatMap((c) =>
-      (c.photos || []).map((p) => ({ ...p, caption: `${c.city_name} - ${p.caption || ''}` }))
-    );
-
     const viewMode = mode || (highlightCity ? 'city' : 'country');
+    const badgeEl = document.getElementById('country-region-badge');
     const subEnEl = document.getElementById('country-sub-en');
     const memoEl = document.getElementById('country-memo');
     const actionBar = ensureCityActionBar();
     const visitBadge = ensureVisitLabel();
 
     hideStatCards();
-    applyMemoSpacing(memoEl);
+    applyBadgeSpacing(badgeEl);
 
     if (viewMode === 'city') {
-      const cityPhotos = city.photos || [];
       const visitCount = Number(city.visit_count) || 1;
+      const countryLabel = country.country_name || country.country_code;
 
-      document.getElementById('country-region-badge').textContent =
-        `${country.region || 'WORLD'} / ${country.country_name || country.country_code}`;
+      if (badgeEl) {
+        badgeEl.textContent = `${country.region || 'WORLD'} / ${countryLabel}`;
+      }
       document.getElementById('country-name').textContent = city.city_name;
       if (subEnEl) subEnEl.textContent = city.city_name_en || country.country_name_en || '';
 
       if (actionBar) {
         actionBar.style.display = 'flex';
-        const detailLink = document.getElementById('btn-city-detail-link');
-        if (detailLink) detailLink.href = buildCityDetailUrl(city);
         const backBtn = document.getElementById('btn-back-to-country');
         if (backBtn) {
+          backBtn.textContent = `${countryLabel}を見る`;
           backBtn.onclick = () => {
             render(travelData, city, { highlightCity: false, mode: 'country' });
           };
@@ -295,29 +522,52 @@ export function createPanel({ onOpenLightbox, cityPageBase = 'html/city.html' } 
         visitBadge.textContent = `${visitCount}回`;
       }
 
-      if (memoEl) memoEl.textContent = city.summary || '';
+      if (memoEl) {
+        memoEl.textContent = '';
+        memoEl.style.display = 'none';
+      }
 
       setVisitedCitiesSectionVisible(false, countryCities.length);
-      setPhotosHeading('CITY PHOTOS', cityPhotos.length);
-      renderPhotos('country-photos', cityPhotos);
+      setPhotosSectionVisible(false);
+      renderTimelineSection({
+        titleText: 'VISIT TIMELINE',
+        visits: getSortedCityVisits(city),
+        showCityName: false,
+        detailUrl: buildCityDetailUrl(city),
+        placement: 'before-photos',
+        visible: true
+      });
       return;
     }
 
-    document.getElementById('country-region-badge').textContent = country.region || 'WORLD';
+    if (badgeEl) badgeEl.textContent = country.region || 'WORLD';
     document.getElementById('country-name').textContent = country.country_name;
     if (subEnEl) subEnEl.textContent = country.country_name_en || '';
 
     if (actionBar) actionBar.style.display = 'none';
     if (visitBadge) visitBadge.style.display = 'none';
 
-    if (memoEl) memoEl.textContent = country.memo || '';
+    if (memoEl) {
+      memoEl.style.display = '';
+      memoEl.style.marginTop = '14px';
+      memoEl.style.marginBottom = '18px';
+      memoEl.style.lineHeight = '1.65';
+      memoEl.textContent = country.memo || '';
+    }
 
     setVisitedCitiesSectionVisible(true, countryCities.length);
-    setPhotosHeading('ALL COUNTRY PHOTOS', countryPhotos.length);
+    setPhotosSectionVisible(false);
     renderCityMenu(countryCities, highlightCity ? city : null, {
       onSelectCity: (picked) => render(travelData, picked, { highlightCity: true, mode: 'city' })
     });
-    renderPhotos('country-photos', countryPhotos);
+    renderTimelineSection({
+      titleText: 'VISITED TIMELINES',
+      visits: getSortedCountryVisits(countryCities),
+      showCityName: true,
+      detailUrl: '',
+      placement: 'after-cities',
+      visible: true
+    });
   }
 
   return { render };
