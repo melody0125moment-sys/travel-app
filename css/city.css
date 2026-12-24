@@ -428,3 +428,34 @@
 .btn-icon-action .fa-spin {
   animation: fa-spin 0.9s linear infinite;
 }
+
+.btn-icon-action.is-loading {
+  border-color: rgba(56, 189, 248, 0.75);
+  background: rgba(14, 116, 144, 0.3);
+  color: #bae6fd;
+}
+
+.visit-sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(14, 116, 144, 0.18);
+  color: #bae6fd;
+  font-size: 12px;
+}
+
+.visit-sync-status.is-done {
+  border-color: rgba(74, 222, 128, 0.35);
+  background: rgba(21, 128, 61, 0.22);
+  color: #bbf7d0;
+}
+
+.visit-sync-status.is-error {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(127, 29, 29, 0.3);
+  color: #fecaca;
+}

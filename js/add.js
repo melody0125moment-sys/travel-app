@@ -53,6 +53,8 @@ function getCityDedupKey(city) {
   return `${city.country_code || ''}__${kind}__${name}__${statePart}` || getTravelCityDedupKey(city);
 }
 
+const PENDING_SYNC_KEY = 'voyage_pending_sync';
+
 function markSheetRefresh(cityId) {
   clearTravelDataMemoryCache();
   try {
@@ -60,6 +62,10 @@ function markSheetRefresh(cityId) {
     sessionStorage.setItem(FORCE_REFRESH_KEY, '1');
     if (cityId) {
       sessionStorage.setItem(FORCE_REFRESH_CITY_KEY, cityId);
+      sessionStorage.setItem(
+        PENDING_SYNC_KEY,
+        JSON.stringify({ cityId, savedAt: Date.now() })
+      );
     }
   } catch (_) {}
 }

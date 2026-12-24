@@ -13,6 +13,8 @@ const SPOT_LABELS = {
 const SOLO_WORDS = new Set(['ひとり', '一人', 'ひとり旅', '一人旅', 'ソロ']);
 const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
 const INITIAL_PHOTO_LIMIT = 8;
+const PENDING_SYNC_KEY = 'voyage_pending_sync';
+const PENDING_SYNC_TTL_MS = 60000;
 
 const lightbox = initLightbox();
 
@@ -21,6 +23,11 @@ let currentVisits = [];
 let pendingDeleteTarget = null; // { type: 'city' } | { type: 'visit', visit, displayIndex, element }
 let isBoundActions = false;
 let lastRenderedSignature = '';
+
+let isSyncingData = false;
+let refreshAbortController = null;
+let activeSyncStatus = null; // { text, state } | null
+let hasCheckedPendingSync = false;
 
 // Google Drive 側の同時リクエスト制限 (429 / failed) を抑えるための共有キュー
 const MAX_CONCURRENT_IMG_LOADS = 2;
@@ -411,6 +418,59 @@ function buildVisitEditUrl(city, visit, originalIndex) {
   return `add.html?${nextParams.toString()}`;
 }
 
+function setTimelineSyncStatus(text, state = 'loading') {
+  activeSyncStatus = text ? { text, state } : null;
+
+  const targetDetails =
+    document.querySelector('#city-visit-timeline > div > details[open]') ||
+    document.querySelector('#city-visit-timeline > div > details:last-of-type');
+  const body = targetDetails?.querySelector('.visit-detail-body');
+  if (!body) return;
+
+  let statusEl = body.querySelector('.visit-sync-status');
+  if (!text) {
+    statusEl?.remove();
+    return;
+  }
+
+  if (!statusEl) {
+    statusEl = document.createElement('span');
+    statusEl.className = 'visit-sync-status';
+    const actionRow = body.querySelector('.visit-detail-actions');
+    if (actionRow) {
+      actionRow.insertBefore(statusEl, actionRow.firstChild);
+    } else {
+      body.prepend(statusEl);
+    }
+  }
+
+  // CSS未反映でも必ず読めるように保険のスタイルを当てる
+  statusEl.style.display = 'inline-flex';
+  statusEl.style.alignItems = 'center';
+  statusEl.style.gap = '6px';
+  statusEl.style.marginRight = 'auto';
+  statusEl.style.padding = '4px 10px';
+  statusEl.style.borderRadius = '8px';
+  statusEl.style.fontSize = '12px';
+  statusEl.style.whiteSpace = 'nowrap';
+
+  if (state === 'done') {
+    statusEl.style.border = '1px solid rgba(74, 222, 128, 0.45)';
+    statusEl.style.background = 'rgba(21, 128, 61, 0.28)';
+    statusEl.style.color = '#bbf7d0';
+  } else if (state === 'error') {
+    statusEl.style.border = '1px solid rgba(248, 113, 113, 0.5)';
+    statusEl.style.background = 'rgba(127, 29, 29, 0.35)';
+    statusEl.style.color = '#fecaca';
+  } else {
+    statusEl.style.border = '1px solid rgba(56, 189, 248, 0.5)';
+    statusEl.style.background = 'rgba(14, 116, 144, 0.28)';
+    statusEl.style.color = '#e0f2fe';
+  }
+
+  statusEl.textContent = text;
+}
+
 function renderVisitTimeline(city, visits) {
   const summaryEl = document.getElementById('city-summary');
   const anchorParent = summaryEl?.parentElement || document.querySelector('.add-card');
@@ -531,6 +591,7 @@ function renderVisitTimeline(city, visits) {
     details.appendChild(summary);
 
     const body = document.createElement('div');
+    body.className = 'visit-detail-body';
     body.style.padding = '10px 14px 14px';
     body.style.borderTop = '1px solid rgba(148, 163, 184, 0.14)';
 
@@ -538,6 +599,7 @@ function renderVisitTimeline(city, visits) {
     actionRow.className = 'visit-detail-actions';
     actionRow.style.display = 'flex';
     actionRow.style.justifyContent = 'flex-end';
+    actionRow.style.alignItems = 'center';
     actionRow.style.gap = '6px';
     actionRow.style.marginBottom = '10px';
 
@@ -714,28 +776,146 @@ function syncEditLink(city) {
   editLink.href = `add.html?${nextParams.toString()}`;
 }
 
+function stopRefreshLoop(label = '更新') {
+  if (refreshAbortController) {
+    refreshAbortController.abort();
+    refreshAbortController = null;
+  }
+  const refreshBtn = document.getElementById('btn-refresh-city');
+  const icon = refreshBtn?.querySelector('i');
+  const labelEl = refreshBtn?.querySelector('span');
+  icon?.classList.remove('fa-spin');
+  refreshBtn?.classList.remove('is-loading');
+  if (refreshBtn) refreshBtn.disabled = false;
+  if (labelEl) labelEl.textContent = label;
+}
+
+function sleepAbortable(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function runRefreshLoop() {
+  const refreshBtn = document.getElementById('btn-refresh-city');
+  if (!refreshBtn) return;
+
+  if (refreshAbortController) {
+    stopRefreshLoop('更新');
+    setTimelineSyncStatus('中断しました', 'done');
+    window.setTimeout(() => {
+      if (!refreshAbortController) setTimelineSyncStatus('', 'done');
+    }, 1200);
+    return;
+  }
+
+  const controller = new AbortController();
+  refreshAbortController = controller;
+
+  const icon = refreshBtn.querySelector('i');
+  const labelEl = refreshBtn.querySelector('span');
+  const beforeSignature = lastRenderedSignature;
+
+  refreshBtn.classList.add('is-loading');
+  icon?.classList.add('fa-spin');
+  if (labelEl) labelEl.textContent = '中断';
+  setTimelineSyncStatus('読み込み中...', 'loading');
+
+  const maxAttempts = 10;
+  const delaysMs = [2000, 3000, 4000, 5000, 6000, 7000, 8000, 8000, 8000];
+  let updated = false;
+
+  try {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (controller.signal.aborted) break;
+
+      setTimelineSyncStatus(
+        attempt === 1 ? '読み込み中...' : `反映待ち (${attempt}/${maxAttempts})...`,
+        'loading'
+      );
+
+      const latestData = await loadTravelData('../data.json', {
+        forceRefresh: true
+      });
+      if (controller.signal.aborted) break;
+
+      if (latestData) {
+        renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: false });
+        if (lastRenderedSignature && lastRenderedSignature !== beforeSignature) {
+          updated = true;
+          break;
+        }
+      }
+
+      if (attempt < maxAttempts) {
+        await sleepAbortable(delaysMs[attempt - 1] ?? 6000, controller.signal);
+      }
+    }
+
+    if (controller.signal.aborted) return;
+
+    if (updated) {
+      setTimelineSyncStatus('更新完了', 'done');
+      stopRefreshLoop('更新完了');
+    } else {
+      setTimelineSyncStatus('まだ反映されません（時間をおいて再試行）', 'error');
+      stopRefreshLoop('更新');
+    }
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      setTimelineSyncStatus('更新失敗', 'error');
+      stopRefreshLoop('更新');
+    }
+  } finally {
+    refreshAbortController = null;
+    window.setTimeout(() => {
+      if (!refreshAbortController) setTimelineSyncStatus('', 'done');
+      const currentLabel = refreshBtn.querySelector('span');
+      if (!refreshAbortController && currentLabel?.textContent === '更新完了') {
+        currentLabel.textContent = '更新';
+      }
+    }, 1800);
+  }
+}
+
+function consumePendingSyncForCity(city) {
+  if (hasCheckedPendingSync || !city) return false;
+  hasCheckedPendingSync = true;
+  try {
+    const raw = sessionStorage.getItem(PENDING_SYNC_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    const savedAt = Number(parsed?.savedAt || 0);
+    const pendingCityId = String(parsed?.cityId || '').trim();
+    if (!pendingCityId || !savedAt) return false;
+    if (Date.now() - savedAt > PENDING_SYNC_TTL_MS) {
+      sessionStorage.removeItem(PENDING_SYNC_KEY);
+      return false;
+    }
+    if (String(city.city_id || '').trim() === pendingCityId) {
+      sessionStorage.removeItem(PENDING_SYNC_KEY);
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 function bindCityActions() {
   if (isBoundActions) return;
   isBoundActions = true;
 
   const refreshBtn = document.getElementById('btn-refresh-city');
-  refreshBtn?.addEventListener('click', async () => {
-    if (refreshBtn.disabled) return;
-    const icon = refreshBtn.querySelector('i');
-    refreshBtn.disabled = true;
-    icon?.classList.add('fa-spin');
-
-    try {
-      const latestData = await loadTravelData('../data.json', {
-        forceRefresh: true
-      });
-      if (latestData) {
-        renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: false });
-      }
-    } finally {
-      refreshBtn.disabled = false;
-      icon?.classList.remove('fa-spin');
-    }
+  refreshBtn?.addEventListener('click', () => {
+    void runRefreshLoop();
   });
 
   bindDeleteActions({
@@ -843,26 +1023,51 @@ function renderCityData(travelData, { preserveOpenVisits = false, skipIfUnchange
     openRequestedVisitFromUrl();
   }
 
+  if (activeSyncStatus) {
+    setTimelineSyncStatus(activeSyncStatus.text, activeSyncStatus.state);
+  }
+
   return photoCount;
 }
 
 async function init() {
+  isSyncingData = true;
   const travelData = await loadTravelData('../data.json', {
     onBackgroundUpdate: (latestData) => {
+      isSyncingData = false;
       if (latestData) {
         renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
+      }
+      if (!refreshAbortController) {
+        setTimelineSyncStatus('', 'done');
       }
     }
   });
   renderCityData(travelData);
+
+  if (consumePendingSyncForCity(currentCity) && !refreshAbortController) {
+    void runRefreshLoop();
+    return;
+  }
+
+  if (isSyncingData && !refreshAbortController) {
+    setTimelineSyncStatus('読み込み中...', 'loading');
+  }
 }
 
 window.addEventListener('pageshow', () => {
+  if (refreshAbortController) return;
+  isSyncingData = true;
+  setTimelineSyncStatus('読み込み中...', 'loading');
   void loadTravelData('../data.json', {
     forceRefresh: true
   }).then((latestData) => {
+    isSyncingData = false;
     if (latestData) {
       renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
+    }
+    if (!refreshAbortController) {
+      setTimelineSyncStatus('', 'done');
     }
   });
 });
