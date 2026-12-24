@@ -1,5 +1,6 @@
-import { loadTravelData, getCityDedupKey, GAS_API_URL } from './travel-data.js';
+import { loadTravelData, getCityDedupKey } from './travel-data.js';
 import { initLightbox } from './photo-viewer.js';
+import { openDeleteModal, bindDeleteActions } from './city-delete.js';
 
 const SPOT_LABELS = {
   world_heritage: '世界遺産',
@@ -11,7 +12,6 @@ const SPOT_LABELS = {
 
 const SOLO_WORDS = new Set(['ひとり', '一人', 'ひとり旅', '一人旅', 'ソロ']);
 const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
-const AUTO_RELOAD_ONCE_KEY = 'voyage_auto_reloaded_once';
 const INITIAL_PHOTO_LIMIT = 8;
 
 const lightbox = initLightbox();
@@ -287,7 +287,6 @@ function appendPhotoCards(grid, photos, fallbackAlt, thumbHeight) {
             if (attempt >= backoffMs.length) return;
             const wait = backoffMs[attempt] + Math.floor(Math.random() * 500);
             attempt += 1;
-            img.removeAttribute('src');
             scheduleLoad(wait);
           };
 
@@ -313,11 +312,17 @@ function appendPhotoCards(grid, photos, fallbackAlt, thumbHeight) {
 function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth = 72) {
   const uniquePhotos = dedupePhotoList(photos);
   const wrapper = document.createElement('div');
+  wrapper.style.width = '100%';
+  wrapper.style.maxWidth = '100%';
+  wrapper.style.minWidth = '0';
+  wrapper.style.overflow = 'hidden';
+  wrapper.style.boxSizing = 'border-box';
 
   const grid = document.createElement('div');
   grid.style.display = 'grid';
   grid.style.gridTemplateColumns = `repeat(auto-fill, minmax(${minWidth}px, 1fr))`;
   grid.style.gap = '6px';
+  grid.style.width = '100%';
 
   const initialPhotos = uniquePhotos.slice(0, INITIAL_PHOTO_LIMIT);
   const remainingPhotos = uniquePhotos.slice(INITIAL_PHOTO_LIMIT);
@@ -349,12 +354,14 @@ function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth 
           });
         }
         expanded = true;
+        wrapper.dataset.photoExpanded = '1';
         toggleBtn.textContent = '閉じる';
       } else {
         extraCards.forEach((el) => {
           el.style.display = 'none';
         });
         expanded = false;
+        wrapper.dataset.photoExpanded = '0';
         toggleBtn.textContent = `もっと見る（+${remainingPhotos.length}枚）`;
       }
     });
@@ -367,9 +374,14 @@ function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth 
 
 function renderPhotos(_photos) {
   const grid = document.getElementById('city-photos');
-  if (!grid) return;
-  grid.innerHTML = '';
-  grid.style.display = 'none';
+  const section = document.getElementById('city-photos-section');
+  if (grid) {
+    grid.innerHTML = '';
+    grid.style.display = 'none';
+  }
+  if (section) {
+    section.style.display = 'none';
+  }
 }
 
 function renderSpots(spots) {
@@ -392,28 +404,6 @@ function buildVisitEditUrl(city, visit, originalIndex) {
   nextParams.set('visit_index', String(originalIndex));
 
   return `add.html?${nextParams.toString()}`;
-}
-
-function openDeleteModal(target) {
-  pendingDeleteTarget = target;
-  const modal = document.getElementById('delete-confirm-modal');
-  const titleEl = document.getElementById('delete-modal-title');
-  const descEl = document.getElementById('delete-modal-desc');
-
-  if (target?.type === 'visit') {
-    const label = `#${target.displayIndex + 1}（${target.dateRange}）`;
-    if (titleEl) titleEl.textContent = 'この訪問記録を削除しますか？';
-    if (descEl) {
-      descEl.textContent = `${currentCity?.city_name || ''}の記録 ${label} を削除します。\n削除すると元に戻せません。`;
-    }
-  } else {
-    if (titleEl) titleEl.textContent = 'この記録を削除しますか？';
-    if (descEl) {
-      descEl.textContent = `「${currentCity?.city_name || ''}」の記録を削除します。\n削除すると元に戻せません。`;
-    }
-  }
-
-  modal?.classList.remove('hidden');
 }
 
 function renderVisitTimeline(city, visits) {
@@ -565,13 +555,21 @@ function renderVisitTimeline(city, visits) {
     deleteBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openDeleteModal({
-        type: 'visit',
-        visit: v,
-        displayIndex: idx,
-        dateRange,
-        element: details
-      });
+      openDeleteModal(
+        {
+          type: 'visit',
+          visit: v,
+          displayIndex: idx,
+          dateRange,
+          element: details
+        },
+        {
+          currentCity,
+          onSelectTarget: (t) => {
+            pendingDeleteTarget = t;
+          }
+        }
+      );
     });
 
     actionRow.appendChild(editLink);
@@ -653,8 +651,10 @@ function renderVisitTimeline(city, visits) {
       body.appendChild(groupsWrap);
     }
 
-    // スポット未紐づけの回写真があれば下にまとめて表示
-    const unlinkedPhotos = vPhotos.filter((p) => !p.spot_id);
+    // スポット未紐づけの回写真＋都市全体の写真をまとめて表示（重複は除外）
+    const baseUnlinked = vPhotos.filter((p) => !p.spot_id);
+    const cityPhotos = idx === visits.length - 1 ? dedupePhotoList(city?.photos) : [];
+    const unlinkedPhotos = dedupePhotoList([...baseUnlinked, ...cityPhotos]);
     if (unlinkedPhotos.length) {
       const label = document.createElement('div');
       label.className = 'section-title city-unlinked-photos-title';
@@ -711,107 +711,32 @@ function syncEditLink(city) {
   editLink.href = `add.html?${nextParams.toString()}`;
 }
 
-function getApiEndpoint() {
-  const globalCfg = window.VOYAGE_CONFIG || window.APP_CONFIG || {};
-  return String(
-    globalCfg.apiUrl ||
-      globalCfg.GAS_WEB_APP_URL ||
-      document.querySelector('meta[name="voyage-api-url"]')?.getAttribute('content') ||
-      GAS_API_URL ||
-      ''
-  ).trim();
-}
-
-async function requestDelete(target) {
-  const endpoint = getApiEndpoint();
-  const isVisit = target?.type === 'visit';
-  const payload = isVisit
-    ? {
-        action: 'deleteVisit',
-        city_id: currentCity?.city_id || '',
-        city_key: getCityDedupKey(currentCity || {}),
-        visit_id: target.visit?.visit_id || target.visit?.id || '',
-        visit_index: target.visit?._originalIndex ?? target.displayIndex
-      }
-    : {
-        action: 'deleteCity',
-        city_id: currentCity?.city_id || '',
-        city_key: getCityDedupKey(currentCity || {}),
-        country_code: currentCity?.country_code || '',
-        city_name: currentCity?.city_name || ''
-      };
-
-  if (!endpoint) {
-    throw new Error('削除APIのURLが設定されていません。GAS側のエンドポイントを接続してください。');
-  }
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload)
-  });
-
-  if (!res.ok) {
-    throw new Error(`削除リクエストに失敗しました（HTTP ${res.status}）`);
-  }
-
-  const data = await res.json().catch(() => ({}));
-  if (data && data.ok === false) {
-    throw new Error(data.error || '削除処理に失敗しました。');
-  }
-}
-
 function bindCityActions() {
   if (isBoundActions) return;
   isBoundActions = true;
 
-  const modal = document.getElementById('delete-confirm-modal');
-  const descEl = document.getElementById('delete-modal-desc');
-  const confirmBtn = document.getElementById('btn-confirm-delete');
-  const cityDeleteBtn = document.getElementById('btn-delete-city');
-
-  cityDeleteBtn?.addEventListener('click', (e) => {
-    e.preventDefault();
-    openDeleteModal({ type: 'city' });
-  });
-
-  if (!confirmBtn) return;
-
-  confirmBtn.addEventListener('click', async () => {
-    const target = pendingDeleteTarget || { type: 'city' };
-    const defaultHtml = confirmBtn.innerHTML;
-    confirmBtn.disabled = true;
-    confirmBtn.textContent = '削除中...';
-
-    try {
-      await requestDelete(target);
-      modal?.classList.add('hidden');
-
-      if (target.type === 'visit') {
-        const targetIndex = target.visit?._originalIndex;
-        currentVisits = currentVisits.filter((v, i) =>
-          typeof targetIndex === 'number' ? v._originalIndex !== targetIndex : i !== target.displayIndex
-        );
-        currentCity.visits = currentVisits;
-        lastRenderedSignature = '';
-        document.getElementById('city-visits').textContent = `${currentVisits.length}回`;
-        document.getElementById('city-photo-count').textContent = `${countUniqueCityPhotos(currentCity, currentVisits)}枚`;
-        renderVisitTimeline(currentCity, currentVisits);
-        pendingDeleteTarget = null;
-      } else {
-        try {
-          sessionStorage.setItem('voyage_force_refresh', '1');
-        } catch (_) {}
-        window.location.href = '../index.html';
-      }
-    } catch (err) {
-      console.error('記録の削除失敗:', err);
-      if (descEl) {
-        descEl.textContent = err?.message || '削除に失敗しました。時間をおいて再度お試しください。';
-      }
-    } finally {
-      confirmBtn.disabled = false;
-      confirmBtn.innerHTML = defaultHtml;
+  bindDeleteActions({
+    getCurrentCity: () => currentCity,
+    getPendingTarget: () => pendingDeleteTarget,
+    setPendingTarget: (next) => {
+      pendingDeleteTarget = next;
+    },
+    onVisitDeleted: (target) => {
+      const targetIndex = target.visit?._originalIndex;
+      currentVisits = currentVisits.filter((v, i) =>
+        typeof targetIndex === 'number' ? v._originalIndex !== targetIndex : i !== target.displayIndex
+      );
+      currentCity.visits = currentVisits;
+      lastRenderedSignature = '';
+      document.getElementById('city-visits').textContent = `${currentVisits.length}回`;
+      document.getElementById('city-photo-count').textContent = `${countUniqueCityPhotos(currentCity, currentVisits)}枚`;
+      renderVisitTimeline(currentCity, currentVisits);
+    },
+    onCityDeleted: () => {
+      try {
+        sessionStorage.setItem('voyage_force_refresh', '1');
+      } catch (_) {}
+      window.location.href = '../index.html';
     }
   });
 }
@@ -908,67 +833,14 @@ async function init() {
   } catch (_) {}
 
   const travelData = await loadTravelData('../data.json', {
-    forceRefresh: hadForceFlag,
-    onBackgroundUpdate: (latestData) => {
-      if (hadForceFlag) return;
-
-      const params = new URLSearchParams(window.location.search);
-      const idParam = params.get('id');
-      const keyParam = params.get('key');
-      const cities = latestData?.cities || [];
-      const nextCity =
-        cities.find((c) => keyParam && getCityDedupKey(c) === keyParam) ||
-        cities.find((c) => idParam && c.city_id === idParam) ||
-        cities[0];
-
-      if (!nextCity) return;
-
-      const currentCards = document.querySelectorAll('#city-visit-timeline .photo-card').length;
-      const currentButtons = document.querySelectorAll('#city-visit-timeline button').length;
-      const nextCount = countUniqueCityPhotos(nextCity, getSortedVisits(nextCity));
-
-      // すでにボタン付きで描画されているときに、少ないデータで上書きして消えるのを防ぐ
-      if (currentButtons > 0 && currentCards > 0 && nextCount < currentCards) return;
-
-      // 最新データで枚数が増えた／ボタンがまだ無いときは署名判定をリセットして再描画
-      if (nextCount > currentCards || currentButtons === 0) {
-        lastRenderedSignature = '';
-      }
-
-      renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
-    }
+    forceRefresh: hadForceFlag
   });
   renderCityData(travelData);
-
-  // 初回描画直後に「写真が多いのにボタンがない」状態なら1回だけ再描画
-  window.setTimeout(() => {
-    const cards = document.querySelectorAll('#city-visit-timeline .photo-card').length;
-    const buttons = document.querySelectorAll('#city-visit-timeline button').length;
-    if (cards > INITIAL_PHOTO_LIMIT && buttons === 0 && currentCity) {
-      lastRenderedSignature = '';
-      renderCityData(
-        { cities: [currentCity], countries: travelData?.countries || [] },
-        { preserveOpenVisits: true, skipIfUnchanged: false }
-      );
-    }
-  }, 350);
 
   if (hadForceFlag) {
     try {
       sessionStorage.removeItem('voyage_force_refresh');
       sessionStorage.removeItem('voyage_force_refresh_city');
-
-      // 編集から戻った直後に画像が欠ける対策として、1回だけフルリロード（無限ループ防止）
-      if (!sessionStorage.getItem(AUTO_RELOAD_ONCE_KEY)) {
-        sessionStorage.setItem(AUTO_RELOAD_ONCE_KEY, '1');
-        window.location.replace(window.location.href);
-        return;
-      }
-      sessionStorage.removeItem(AUTO_RELOAD_ONCE_KEY);
-    } catch (_) {}
-  } else {
-    try {
-      sessionStorage.removeItem(AUTO_RELOAD_ONCE_KEY);
     } catch (_) {}
   }
 }
@@ -976,10 +848,7 @@ async function init() {
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) {
     void loadTravelData('../data.json', {
-      forceRefresh: true,
-      onBackgroundUpdate: (latestData) => {
-        renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
-      }
+      forceRefresh: true
     }).then((latestData) => {
       if (latestData) {
         renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });

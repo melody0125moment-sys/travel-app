@@ -403,3 +403,19 @@
     flex-direction: column;
   }
 }
+
+.city-detail-page #city-photos-section,
+.city-detail-page #city-photos,
+.city-detail-page #city-visit-timeline {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.city-detail-page #city-photos > div,
+.city-detail-page #city-photos > div > div {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}

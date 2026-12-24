@@ -13,18 +13,23 @@ function extractPhotoUrl(photo) {
   return typeof photo === 'string' ? photo : photo?.url || '';
 }
 
-function attachImageWithRetry(img, url) {
+function attachImageWithRetry(img, url, _index = 0, onFail = null) {
   let retried = false;
   img.loading = 'lazy';
   img.decoding = 'async';
   img.style.background = 'rgba(30, 41, 59, 0.7)';
 
   img.onerror = () => {
-    if (retried) return;
-    retried = true;
-    window.setTimeout(() => {
-      img.src = url;
-    }, 2000);
+    if (!retried) {
+      retried = true;
+      window.setTimeout(() => {
+        img.src = url;
+      }, 2000);
+      return;
+    }
+    if (typeof onFail === 'function') {
+      onFail();
+    }
   };
 
   img.src = url;
@@ -334,8 +339,10 @@ export async function initEditMode() {
 
   const source = scope === 'visit' && visit ? visit : city;
   const rawSpots =
-    scope === 'visit' && Array.isArray(visit?.spots) && visit.spots.length
-      ? visit.spots
+    scope === 'visit' && visit
+      ? Array.isArray(visit?.spots)
+        ? visit.spots
+        : []
       : city.spots || [];
   const spots = dedupeSpotsList(rawSpots).map((s, i) => ({
     spot_id: s?.spot_id || `spot_${i}`,
@@ -346,8 +353,10 @@ export async function initEditMode() {
   }));
 
   const photos = [
-    ...(scope === 'visit' && Array.isArray(visit?.photos) && visit.photos.length
-      ? visit.photos
+    ...(scope === 'visit' && visit
+      ? Array.isArray(visit?.photos)
+        ? visit.photos
+        : []
       : city.photos || [])
   ];
 
