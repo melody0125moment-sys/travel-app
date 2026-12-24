@@ -15,6 +15,26 @@ const lightbox = initLightbox();
 const panel = createPanel({
   onOpenLightbox: (url, caption) => lightbox.open(url, caption),
   onSelectCity: (city) => selectCity(city, true, true),
+  onBackToCountry: (data, targetCity) => {
+    const nextData = data || travelData;
+    const code = String(
+      targetCity?.country_code || activeCountryCode || 'JP'
+    ).toUpperCase();
+    const country =
+      (nextData?.countries || []).find(
+        (c) => String(c.country_code || '').toUpperCase() === code
+      ) || {
+        country_code: code,
+        country_name: code === 'JP' ? '日本' : code,
+        country_name_en: code === 'JP' ? 'Japan' : '',
+        region: 'WORLD',
+        memo: ''
+      };
+
+    activeCityKey = null;
+    activeExternalCity = null;
+    selectCountry(country);
+  },
   cityPageBase: 'html/city.html'
 });
 

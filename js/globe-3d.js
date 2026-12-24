@@ -96,10 +96,10 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     );
   }
 
-  function getJapanOverviewCamPos(dist = 350) {
+  function getJapanOverviewCamPos(dist = 390) {
     return latLngToVector3(36.2, 138.2, 1).normalize().multiplyScalar(dist);
   }
-  camera.position.copy(getJapanOverviewCamPos(350));
+  camera.position.copy(getJapanOverviewCamPos(390));
 
   const countryLabelGroup = new THREE.Group();
   globeGroup.add(countryLabelGroup);
@@ -527,17 +527,18 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
   function updatePinVisibility() {
     const dist = camera.position.length();
     const expandCities = dist <= CITY_EXPAND_DISTANCE;
+    const hasFocusedCountry = Boolean(activeCountryCode);
 
     countryPinItems.forEach((item) => {
-      const show = !expandCities && String(item.countryCode || '').toUpperCase() !== activeCountryCode;
+      const show = !expandCities && !hasFocusedCountry;
       item.dot.visible = show;
       item.ring.visible = show;
     });
 
     cityPinItems.forEach((item) => {
       const inFocusedCountry =
-        activeCountryCode && String(item.countryCode || '').toUpperCase() === activeCountryCode;
-      const show = expandCities || Boolean(inFocusedCountry);
+        hasFocusedCountry && String(item.countryCode || '').toUpperCase() === activeCountryCode;
+      const show = expandCities || inFocusedCountry;
       item.dot.visible = show;
       item.ring.visible = show;
     });
@@ -546,6 +547,10 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
   function setActiveCountry(countryCode) {
     activeCountryCode = countryCode ? String(countryCode).toUpperCase() : null;
     updatePinVisibility();
+  }
+
+  function clearActiveCity() {
+    activeCityKey = null;
   }
 
   let cameraAnim = null;
@@ -568,7 +573,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     };
   }
 
-  function getCountryOverviewCamPos(countryCode, dist = 350) {
+  function getCountryOverviewCamPos(countryCode, dist = 390) {
     const code = String(countryCode || '').toUpperCase();
     const citiesInCountry = cachedCities.filter(
       (c) => String(c.country_code || '').toUpperCase() === code
@@ -583,7 +588,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     return latLngToVector3(coord.lat, coord.lng, 1).normalize().multiplyScalar(dist);
   }
 
-  function focusCountry(country) {
+  function focusCountry(country, { distance = 390 } = {}) {
     const code = String(country?.country_code || '').toUpperCase();
     const citiesInCountry = cachedCities.filter(
       (c) => String(c.country_code || '').toUpperCase() === code
@@ -604,7 +609,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     const targetVec = latLngToVector3(coord.lat, coord.lng, 1).normalize();
     cameraAnim = {
       startPos: camera.position.clone(),
-      endPos: targetVec.multiplyScalar(320),
+      endPos: targetVec.multiplyScalar(distance),
       progress: 0
     };
   }
@@ -671,8 +676,8 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     cameraAnim = {
       startPos: camera.position.clone(),
       endPos: prevCountryCode
-        ? getCountryOverviewCamPos(prevCountryCode, 350)
-        : getJapanOverviewCamPos(350),
+        ? getCountryOverviewCamPos(prevCountryCode, 390)
+        : getJapanOverviewCamPos(390),
       progress: 0
     };
     onResetClick?.(prevCountryCode);
@@ -716,6 +721,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
   }
+  
   animate();
 
   window.addEventListener('resize', () => {
@@ -782,6 +788,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     focusCity,
     focusCountry,
     setActiveCountry,
+    clearActiveCity,
     setSearchPin,
     clearSearchPin,
     setVisitedHighlightMode,
