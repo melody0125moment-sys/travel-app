@@ -107,12 +107,9 @@ function mergePhotoLists(primaryList = [], secondaryList = [], fallbackSpotId = 
   const map = new Map();
 
   [...normalizedPrimary, ...normalizedSecondary].forEach((p, i) => {
-    const isDataUrl = typeof p.url === 'string' && p.url.startsWith('data:');
-    const dedupKey = isDataUrl
-      ? `data:${p.caption || ''}:${p.url.length}:${p.url.slice(0, 64)}`
-      : p.url || p.photo_id || `idx_${i}`;
-    if (!map.has(dedupKey)) {
-      map.set(dedupKey, p);
+    const key = p.photo_id ? `id:${p.photo_id}` : `idx_${i}_${p.spot_id || ''}`;
+    if (!map.has(key)) {
+      map.set(key, p);
     }
   });
 
@@ -422,24 +419,15 @@ form?.addEventListener('submit', async (e) => {
   const spotPhotos = mergedSpots.flatMap((s) =>
     normalizePhotos(s.photos, s.spot_id || '', deletedUrls)
   );
-  const allPhotosMap = new Map();
-  [...mergedPhotos, ...spotPhotos].forEach((p, i) => {
-    if (!p?.url || deletedUrls?.has(p.url)) return;
-    const isDataUrl = typeof p.url === 'string' && p.url.startsWith('data:');
-    const dedupKey = isDataUrl
-      ? `data:${p.spot_id || ''}:${p.caption || ''}:${p.url.length}:${p.url.slice(0, 64)}`
-      : `${p.spot_id || ''}::${p.url}`;
-    if (!allPhotosMap.has(dedupKey)) {
-      allPhotosMap.set(dedupKey, {
-        photo_id: p.photo_id || `p_${Date.now()}_${i}`,
-        spot_id: p.spot_id || '',
-        url: p.url,
-        caption: p.caption || '',
-        taken_at: p.taken_at || visitStart || ''
-      });
-    }
-  });
-  const sheetPhotos = Array.from(allPhotosMap.values());
+  const sheetPhotos = [...mergedPhotos, ...spotPhotos]
+    .filter((p) => p?.url && !deletedUrls?.has(p.url))
+    .map((p, i) => ({
+      photo_id: p.photo_id || `p_${Date.now()}_${i}`,
+      spot_id: p.spot_id || '',
+      url: p.url,
+      caption: p.caption || '',
+      taken_at: p.taken_at || visitStart || ''
+    }));
 
   if (GAS_API_URL) {
     try {

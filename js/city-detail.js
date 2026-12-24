@@ -123,27 +123,26 @@ function getSortedVisits(city) {
   return visits;
 }
 
-function getPhotoDedupKey(item) {
+function getPhotoDedupKey(item, fallbackIndex = 0) {
   if (!item) return '';
   const photo = typeof item === 'string' ? { url: item } : item;
   const url = String(photo.url || '').trim();
   if (!url) return '';
-  const driveMatch = url.match(/lh3\.googleusercontent\.com\/d\/([^/?#]+)/i);
-  if (driveMatch) return `gdrive:${driveMatch[1]}`;
-  const thumbMatch = url.match(/drive\.google\.com\/thumbnail\?.*[?&]id=([^&]+)/i);
-  if (thumbMatch) return `gdrive:${thumbMatch[1]}`;
-  return `url:${url}`;
+  const photoId = String(photo.photo_id || photo.id || '').trim();
+  if (photoId) return `id:${photoId}`;
+  return `idx:${fallbackIndex}:${photo.spot_id || ''}:${url}`;
 }
 
 function dedupePhotoList(photos) {
   const seen = new Set();
   const out = [];
-  (photos || []).forEach((item) => {
+  (photos || []).forEach((item, idx) => {
     if (!item) return;
     const photo = typeof item === 'string' ? { url: item, caption: '' } : item;
     const url = String(photo.url || '').trim();
-    const key = getPhotoDedupKey({ ...photo, url });
-    if (!url || !key || seen.has(key)) return;
+    if (!url) return;
+    const key = getPhotoDedupKey({ ...photo, url }, idx);
+    if (seen.has(key)) return;
     seen.add(key);
     out.push({ ...photo, url });
   });
@@ -152,9 +151,13 @@ function dedupePhotoList(photos) {
 
 function countUniqueCityPhotos(city, visits) {
   const keys = new Set();
+  let seq = 0;
   const addPhotos = (list) => {
     (list || []).forEach((p) => {
-      const k = getPhotoDedupKey(p);
+      if (!p) return;
+      const url = typeof p === 'string' ? p.trim() : String(p.url || '').trim();
+      if (!url) return;
+      const k = getPhotoDedupKey(p, seq++);
       if (k) keys.add(k);
     });
   };

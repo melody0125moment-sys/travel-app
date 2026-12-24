@@ -57,25 +57,25 @@ function isValidPhotoUrl(raw) {
   return true;
 }
 
-function getPhotoDedupKey(photo) {
-  const url = normalizePhotoUrl(photo?.url || photo || '');
+function getPhotoDedupKey(photo, fallbackIndex = 0) {
+  if (!photo) return '';
+  const item = typeof photo === 'string' ? { url: photo } : photo;
+  const url = String(item.url || '').trim();
   if (!url) return '';
-  const thumbMatch = url.match(/drive\.google\.com\/thumbnail\?.*[?&]id=([^&]+)/i);
-  if (thumbMatch) return `gdrive:${thumbMatch[1]}`;
-  const lh3Match = url.match(/lh3\.googleusercontent\.com\/d\/([^/?#]+)/i);
-  if (lh3Match) return `gdrive:${lh3Match[1]}`;
-  return `url:${url}`;
+  const photoId = String(item.photo_id || item.id || '').trim();
+  if (photoId) return `id:${photoId}`;
+  return `idx:${fallbackIndex}:${item.spot_id || ''}:${url}`;
 }
 
 function dedupePhotosByUrl(list) {
   const seen = new Set();
   const out = [];
-  (list || []).forEach((p) => {
+  (list || []).forEach((p, idx) => {
     if (!p) return;
     const item = typeof p === 'string' ? { url: p } : p;
     const url = String(item.url || '').trim();
     if (!isValidPhotoUrl(url)) return;
-    const key = getPhotoDedupKey({ ...item, url });
+    const key = getPhotoDedupKey({ ...item, url }, idx);
     if (!key || seen.has(key)) return;
     seen.add(key);
     out.push({ ...item, url });
@@ -246,13 +246,9 @@ function normalizeSheetPayload(payload) {
         (!s.spot_id && arr.findIndex((x) => x.name === s.name && x.visit_id === s.visit_id) === idx)
     );
 
-    const spotPhotoKeys = new Set(
-      citySpots.flatMap((s) => (s.photos || []).map(getPhotoDedupKey)).filter(Boolean)
-    );
-
     const cityPhotos = dedupePhotosByUrl([
       ...(photosByCity.get(cityKey) || [])
-    ]).filter((p) => !p.spot_id && !p.visit_id && !spotPhotoKeys.has(getPhotoDedupKey(p)));
+    ]).filter((p) => !p.spot_id && !p.visit_id);
 
     const datedVisits = visits.filter(
       (v) => parseVisitTimestamp(v?.visit_start || v?.taken_at || v?.visit_end) !== Number.POSITIVE_INFINITY
