@@ -11,10 +11,12 @@ export { REGION_BY_COUNTRY, classifyPlaceType, resolvePlaceType } from './add-pl
 
 const hasCjk = (s) => /[\u3000-\u9fff]/.test(String(s || ''));
 
+const DIACRITICS_RE = new RegExp('[\\u0300-\\u036f]', 'g');
+
 const normalizeDiacritics = (s) =>
   String(s || '')
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(DIACRITICS_RE, '')
     .replace(/ō/g, 'o')
     .replace(/Ō/g, 'O')
     .trim();
@@ -70,6 +72,10 @@ const EN_TO_JA_PLACE = {
   'cairns': 'ケアンズ',
   'queensland': 'クイーンズランド州'
 };
+
+const JA_TO_EN_HINT = Object.fromEntries(
+  Object.entries(EN_TO_JA_PLACE).map(([en, ja]) => [ja, en])
+);
 
 const getCandidateTier = (item) => {
   const type = String(item?.type || item?.addresstype || '').toLowerCase();
@@ -164,26 +170,30 @@ const rankAndDedupeCandidates = (list, preferJa = true) => {
 
   const scored = list.map((item) => {
     const cls = String(item?.class || item?.category || '').toLowerCase();
+    const type = String(item?.type || item?.addresstype || '').toLowerCase();
     const addr = item?.address || {};
     const tier = getCandidateTier(item);
     const isNoise = isFineGrainNoise(item);
     const isFacility = isFacilityCandidate(item);
     const labelPreview = formatCandidateLabel(item, preferJa);
     const hasJa = hasCjk(labelPreview) || hasCjk(item?.namedetails?.['name:ja']) || hasCjk(item?.name);
+    const imp = Number.isFinite(Number(item?.importance)) ? Number(item.importance) : 0;
 
     let score = 0;
     if (tier === 'region') score += 90;
     else if (tier === 'city') score += 60;
     else score += 25;
 
-    if (preferJa && hasJa) score += 35;
+    if (type === 'city' || type === 'administrative') score += 20;
+    if (preferJa && hasJa) score += 25;
     if (cls === 'boundary' || cls === 'place') score += 20;
     if (tier === 'region' && (addr.state || addr.province || addr.region)) score += 15;
-    if (Number.isFinite(Number(item?.importance))) score += Number(item.importance) * 15;
+    // 世界的な重要度（首都・主要都市）を国内の同表記マイナー地名より優先しやすくする
+    score += imp * 45;
     if (isFacility) score -= 250;
     if (isNoise) score -= 200;
 
-    return { item, score, tier, isNoise, isFacility, hasJa };
+    return { item, score, tier, isNoise, isFacility, hasJa, imp };
   });
 
   const nonFacility = scored.filter((x) => !x.isFacility && !x.isNoise);
@@ -203,7 +213,7 @@ const rankAndDedupeCandidates = (list, preferJa = true) => {
     const cc = String(addr.country_code || '').toUpperCase();
     const label = formatCandidateLabel(item, preferJa);
     const displayHead = normalizeDiacritics(
-      label || item?.namedetails?.['name:en'] || item?.name || ''
+      item?.namedetails?.['name:en'] || label || item?.name || ''
     ).toLowerCase();
     const key = `${cc}|${tier}|${displayHead}`;
     if (seen.has(key)) continue;
@@ -218,22 +228,18 @@ const rankAndDedupeCandidates = (list, preferJa = true) => {
     const ta = tierOrder[getCandidateTier(a)] ?? 9;
     const tb = tierOrder[getCandidateTier(b)] ?? 9;
     if (ta !== tb) return ta - tb;
+    const impDiff = (Number(b?.importance) || 0) - (Number(a?.importance) || 0);
+    if (Math.abs(impDiff) >= 0.15) return impDiff;
     if (preferJa) {
       const jaA = hasCjk(a?.display_name) ? 0 : 1;
       const jaB = hasCjk(b?.display_name) ? 0 : 1;
       if (jaA !== jaB) return jaA - jaB;
     }
-    return (Number(b?.importance) || 0) - (Number(a?.importance) || 0);
+    return impDiff;
   });
 
   return out;
 };
-
-const hasBroadCandidate = (list, preferJa = true) =>
-  rankAndDedupeCandidates(list, preferJa).some((it) => {
-    const t = getCandidateTier(it);
-    return t === 'region' || t === 'city';
-  });
 
 const pickName = (item, addr, langs) => {
   const nd = item?.namedetails || {};
@@ -347,26 +353,40 @@ export async function searchPlaces(rawQuery) {
 
   const collected = [];
 
-  // まずは通常検索を1回だけ叩いてレート制限を避ける
+  // 1. 元のクエリで検索
   for (const query of [...new Set(queries)].slice(0, 2)) {
     try {
       const list = await fetchNominatimSearch(query, preferJa ? 'ja,en' : 'en,ja,en', '');
       if (list.length) collected.push(...list);
     } catch (_) {}
-    if (hasBroadCandidate(collected, preferJa)) break;
   }
 
-  // 広域候補が足りないときだけ state 検索と Photon を最小限で合成
-  if (!hasBroadCandidate(collected, preferJa)) {
+  // 2. 日本語クエリで英語ヒントがある場合は、英語クエリも1回混ぜて海外の主要都市を拾う
+  const enHint = JA_TO_EN_HINT[q];
+  if (preferJa && enHint) {
     try {
-      const stateList = await fetchNominatimSearch(q, preferJa ? 'ja,en' : 'en', 'state');
+      const enList = await fetchNominatimSearch(enHint, 'en', '');
+      if (enList.length) collected.push(...enList);
+    } catch (_) {}
+  }
+
+  // 3. 広域候補が少なければ state 検索と Photon を最小限で合成
+  const currentRanked = rankAndDedupeCandidates(collected, preferJa);
+  const broadCount = currentRanked.filter((it) => {
+    const t = getCandidateTier(it);
+    return t === 'region' || t === 'city';
+  }).length;
+
+  if (broadCount < 2) {
+    try {
+      const stateList = await fetchNominatimSearch(enHint || q, preferJa ? 'ja,en' : 'en', 'state');
       if (stateList.length) collected.push(...stateList);
     } catch (_) {}
   }
 
-  if (!hasBroadCandidate(collected, preferJa)) {
+  if (collected.length < 3) {
     try {
-      const photonMapped = await fetchPhotonMapped(q);
+      const photonMapped = await fetchPhotonMapped(enHint || q);
       if (photonMapped.length) collected.push(...photonMapped);
     } catch (_) {}
   }
