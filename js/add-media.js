@@ -98,7 +98,7 @@ export function renderSpots({ state, getSpotTypeLabel, onFilesSelected, onRender
 
   state.spots.forEach((s, idx) => {
     const linked = state.photos
-      .map((p, photoIdx) => ({ photo: p, photoIdx }))
+      .map((photo, photoIdx) => ({ photo, photoIdx }))
       .filter(({ photo }) => photo.spot_id === s.spot_id);
 
     const card = document.createElement('li');
@@ -149,9 +149,11 @@ export function renderSpots({ state, getSpotTypeLabel, onFilesSelected, onRender
       const removedId = state.spots[idx]?.spot_id;
       state.spots.splice(idx, 1);
       if (removedId) {
-        state.photos.forEach((p) => {
-          if (p.spot_id === removedId) p.spot_id = '';
-        });
+        for (let i = state.photos.length - 1; i >= 0; i -= 1) {
+          if (state.photos[i].spot_id === removedId) {
+            state.photos.splice(i, 1);
+          }
+        }
       }
       onRender();
     };
@@ -180,7 +182,7 @@ export function renderSpots({ state, getSpotTypeLabel, onFilesSelected, onRender
         rm.className = 'photo-remove-btn';
         rm.textContent = '×';
         rm.onclick = () => {
-          state.photos[photoIdx].spot_id = '';
+          state.photos.splice(photoIdx, 1);
           onRender();
         };
 
