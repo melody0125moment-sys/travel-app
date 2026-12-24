@@ -390,58 +390,12 @@ document.getElementById('btn-geocode')?.addEventListener('click', async () => {
   }
 });
 
-// スポット候補検索
-function initSpotSearchUI() {
-  const spotNameInput = document.getElementById('spot_name');
-  const searchBtn = document.getElementById('btn-spot-lookup');
-  const candBox = document.getElementById('spot-candidates');
-  if (!spotNameInput || !searchBtn || !candBox) return;
-
-  searchBtn.addEventListener('click', async () => {
-    const cityName = document.getElementById('city_name')?.value.trim() || '';
-    const raw = spotNameInput.value.trim();
-    const query = raw ? (cityName && !raw.includes(cityName) ? `${raw} ${cityName}` : raw) : cityName;
-    if (!query) {
-      setStatus('スポット名か都市名を入れてから検索してね', true);
-      return;
-    }
-
-    setStatus(`「${query}」を検索中...`);
-    candBox.innerHTML = '';
-
-    try {
-      const items = await searchPlaces(query);
-      if (!items.length) {
-        candBox.innerHTML = '<span class="hint">候補が見つからなかったよ</span>';
-        return;
-      }
-      items.forEach((item) => {
-        const label = item.name || (item.display_name || '').split(',')[0].trim();
-        if (!label) return;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn-ghost';
-        btn.textContent = label;
-        btn.onclick = () => {
-          spotNameInput.value = label;
-          candBox.innerHTML = '';
-          setStatus(`「${label}」をセットしたよ`);
-        };
-        candBox.appendChild(btn);
-      });
-      setStatus(`${items.length}件出たよ`);
-    } catch (err) {
-      console.error('spot geocode error:', err);
-      setStatus(`検索エラー: ${err.message}`, true);
-    }
-  });
-}
-
 document.getElementById('btn-add-spot')?.addEventListener('click', () => {
   const selectEl = document.getElementById('spot_type');
   const type = selectEl?.value || 'landmark';
   const typeLabel = selectEl?.selectedOptions?.[0]?.textContent?.trim() || type;
-  const name = document.getElementById('spot_name')?.value.trim();
+  const spotInput = document.getElementById('spot_name');
+  const name = spotInput?.value.trim();
   if (!name) return;
 
   state.spots.push({
@@ -452,8 +406,13 @@ document.getElementById('btn-add-spot')?.addEventListener('click', () => {
     memo: '',
     photos: []
   });
-  document.getElementById('spot_name').value = '';
+  spotInput.value = '';
+  document.getElementById('spot-candidates')?.replaceChildren();
   renderMediaAll();
+});
+
+document.getElementById('btn-add-photo')?.addEventListener('click', () => {
+  document.getElementById('photos')?.click();
 });
 
 document.getElementById('photos')?.addEventListener('change', async (e) => {
@@ -704,10 +663,10 @@ form?.addEventListener('submit', async (e) => {
   }
 
   try {
-        sessionStorage.removeItem('voyage_auto_reloaded_once');
-        sessionStorage.setItem('voyage_force_refresh', '1');
-        sessionStorage.setItem('voyage_force_refresh_city', cityId);
-      } catch (_) {}
+    sessionStorage.removeItem('voyage_auto_reloaded_once');
+    sessionStorage.setItem('voyage_force_refresh', '1');
+    sessionStorage.setItem('voyage_force_refresh_city', cityId);
+  } catch (_) {}
 
   setStatus(
     isEdit
@@ -732,5 +691,4 @@ form?.addEventListener('submit', async (e) => {
 
 initDateSelects();
 initCompanionsUI();
-initSpotSearchUI();
 initQueryPrefill(form, geocodeInput);

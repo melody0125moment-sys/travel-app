@@ -427,3 +427,15 @@
   right: 5px;
   font-size: 13px;
 }
+
+.photo-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.photo-section-head label {
+  margin: 0;
+}

@@ -153,10 +153,8 @@
                             <option value="goods">雑貨</option>
                         </select>
                         <input id="spot_name" style="flex: 1; min-width: 200px;" />
-                        <button type="button" id="btn-spot-lookup" class="btn-ghost">候補検索</button>
                         <button type="button" id="btn-add-spot" class="btn-ghost">＋ 追加</button>
                     </div>
-                    <div id="spot-candidates" class="tag-list" style="margin-bottom: 8px;"></div>
                     <ul id="spot-list" class="tag-list"></ul>
                 </div>
 
@@ -166,8 +164,11 @@
                 </div>
 
                 <div class="form-group full">
-                    <label for="photos">写真</label>
-                    <input id="photos" name="photos" type="file" accept="image/*" multiple />
+                    <div class="photo-section-head">
+                        <label for="photos">写真</label>
+                        <button type="button" id="btn-add-photo" class="btn-mini">+ 写真を追加</button>
+                    </div>
+                    <input id="photos" name="photos" type="file" accept="image/*" multiple style="display: none;" />
                     <div id="photo-preview-list" class="photo-preview-list"></div>
                 </div>
             </div>

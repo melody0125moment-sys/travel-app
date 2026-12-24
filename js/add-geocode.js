@@ -36,9 +36,24 @@ const fetchRev = async (lat, lng, lang) => {
   } catch (_) { return null; }
 };
 
+const searchCache = new Map();
+
+async function fetchWithTimeout(url, timeoutMs = 4500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function searchPlaces(rawQuery) {
   const q = rawQuery.trim();
   if (!q) return [];
+  const cacheKey = q.toLowerCase();
+  if (searchCache.has(cacheKey)) return searchCache.get(cacheKey);
+
   const queries = [q];
   if (/(諸島|列島)$/.test(q)) queries.push(`${q.replace(/(諸島|列島)$/, '')}島`, q.replace(/(諸島|列島)$/, ''));
   if (/島$/.test(q) && q.length > 1) queries.push(q.replace(/島$/, ''));
@@ -46,26 +61,52 @@ export async function searchPlaces(rawQuery) {
   for (const query of [...new Set(queries)]) {
     for (const lang of ['ja,en', 'en']) {
       try {
-        const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1&accept-language=${lang}&limit=6&q=${encodeURIComponent(query)}`);
+        const r = await fetchWithTimeout(
+          `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1&accept-language=${lang}&limit=6&q=${encodeURIComponent(query)}`,
+          4500
+        );
         if (r.ok) {
           const list = await r.json();
-          if (list.length) return list;
+          if (Array.isArray(list) && list.length) {
+            searchCache.set(cacheKey, list);
+            return list;
+          }
         }
       } catch (_) {}
     }
   }
 
-  const r = await fetch(`https://photon.komoot.io/api/?lang=en&limit=6&q=${encodeURIComponent(q)}`);
-  if (!r.ok) return [];
-  const d = await r.json();
-  return (d.features || []).map((f) => {
-    const p = f.properties || {};
-    const [lon, lat] = f.geometry?.coordinates || [];
-    return { lat, lon, name: p.name || '', class: p.osm_key || '', type: p.osm_value || '',
-      display_name: [p.name, p.state, p.country].filter(Boolean).join(', '),
-      namedetails: { 'name:en': p.name || '' },
-      address: { country: p.country || '', country_code: p.countrycode || '', state: p.state || '', island: p.osm_value === 'island' ? p.name : '' } };
-  });
+  try {
+    const r = await fetchWithTimeout(
+      `https://photon.komoot.io/api/?lang=en&limit=6&q=${encodeURIComponent(q)}`,
+      9000
+    );
+    if (!r.ok) return [];
+    const d = await r.json();
+    const mapped = (d.features || []).map((f) => {
+      const p = f.properties || {};
+      const [lon, lat] = f.geometry?.coordinates || [];
+      return {
+        lat,
+        lon,
+        name: p.name || '',
+        class: p.osm_key || '',
+        type: p.osm_value || '',
+        display_name: [p.name, p.state, p.country].filter(Boolean).join(', '),
+        namedetails: { 'name:en': p.name || '' },
+        address: {
+          country: p.country || '',
+          country_code: p.countrycode || '',
+          state: p.state || '',
+          island: p.osm_value === 'island' ? p.name : ''
+        }
+      };
+    });
+    searchCache.set(cacheKey, mapped);
+    return mapped;
+  } catch (_) {
+    return [];
+  }
 }
 
 export async function applyCandidateToForm(form, item) {
