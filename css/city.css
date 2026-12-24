@@ -419,3 +419,12 @@
   min-width: 0;
   box-sizing: border-box;
 }
+
+.btn-icon-action:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.btn-icon-action .fa-spin {
+  animation: fa-spin 0.9s linear infinite;
+}

@@ -715,6 +715,26 @@ function bindCityActions() {
   if (isBoundActions) return;
   isBoundActions = true;
 
+  const refreshBtn = document.getElementById('btn-refresh-city');
+  refreshBtn?.addEventListener('click', async () => {
+    if (refreshBtn.disabled) return;
+    const icon = refreshBtn.querySelector('i');
+    refreshBtn.disabled = true;
+    icon?.classList.add('fa-spin');
+
+    try {
+      const latestData = await loadTravelData('../data.json', {
+        forceRefresh: true
+      });
+      if (latestData) {
+        renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: false });
+      }
+    } finally {
+      refreshBtn.disabled = false;
+      icon?.classList.remove('fa-spin');
+    }
+  });
+
   bindDeleteActions({
     getCurrentCity: () => currentCity,
     getPendingTarget: () => pendingDeleteTarget,

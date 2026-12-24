@@ -32,6 +32,10 @@
         </div>
 
         <div class="detail-icon-actions" aria-label="記録の操作">
+          <button id="btn-refresh-city" type="button" class="btn-icon-action" title="最新データに更新" aria-label="最新データに更新">
+            <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
+            <span>更新</span>
+          </button>
           <a id="btn-edit-city" href="add.html" class="btn-icon-action" title="編集する" aria-label="編集する">
             <i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>
             <span>編集</span>
@@ -122,6 +126,23 @@
         editParams.set('mode', 'edit');
         editLink.href = `add.html?${editParams.toString()}`;
       }
+
+      const refreshBtn = document.getElementById('btn-refresh-city');
+      refreshBtn?.addEventListener('click', () => {
+        const icon = refreshBtn.querySelector('i');
+        refreshBtn.disabled = true;
+        icon?.classList.add('fa-spin');
+
+        try {
+          Object.keys(sessionStorage)
+            .filter((k) => /voyage|travel|cache|sheet/i.test(k))
+            .forEach((k) => sessionStorage.removeItem(k));
+        } catch (_) {}
+
+        const url = new URL(window.location.href);
+        url.searchParams.set('_refresh', String(Date.now()));
+        window.location.replace(url.toString());
+      });
 
       const modal = document.getElementById('delete-confirm-modal');
       const openBtn = document.getElementById('btn-delete-city');
