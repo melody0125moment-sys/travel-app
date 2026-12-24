@@ -11,6 +11,8 @@ const SPOT_LABELS = {
 
 const SOLO_WORDS = new Set(['ひとり', '一人', 'ひとり旅', '一人旅', 'ソロ']);
 const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
+const AUTO_RELOAD_ONCE_KEY = 'voyage_auto_reloaded_once';
+const INITIAL_PHOTO_LIMIT = 8;
 
 const lightbox = initLightbox();
 
@@ -19,6 +21,38 @@ let currentVisits = [];
 let pendingDeleteTarget = null; // { type: 'city' } | { type: 'visit', visit, displayIndex, element }
 let isBoundActions = false;
 let lastRenderedSignature = '';
+
+// Google Drive 側の同時リクエスト制限 (429 / failed) を抑えるための共有キュー
+const MAX_CONCURRENT_IMG_LOADS = 2;
+const photoLoadQueue = [];
+let activeImgLoads = 0;
+
+function enqueuePhotoLoad(task) {
+  photoLoadQueue.push(task);
+  drainPhotoLoadQueue();
+}
+
+function drainPhotoLoadQueue() {
+  while (activeImgLoads < MAX_CONCURRENT_IMG_LOADS && photoLoadQueue.length > 0) {
+    const task = photoLoadQueue.shift();
+    if (!task) continue;
+    activeImgLoads += 1;
+
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      activeImgLoads = Math.max(0, activeImgLoads - 1);
+      window.setTimeout(drainPhotoLoadQueue, 60);
+    };
+
+    try {
+      task(done);
+    } catch (_) {
+      done();
+    }
+  }
+}
 
 function formatStateLabelEn(place, country) {
   const cc = String(place?.country_code || country?.country_code || '').toUpperCase();
@@ -89,12 +123,39 @@ function getSortedVisits(city) {
   return visits;
 }
 
+function getPhotoDedupKey(item) {
+  if (!item) return '';
+  const photo = typeof item === 'string' ? { url: item } : item;
+  const url = String(photo.url || '').trim();
+  if (!url) return '';
+  const driveMatch = url.match(/lh3\.googleusercontent\.com\/d\/([^/?#]+)/i);
+  if (driveMatch) return `gdrive:${driveMatch[1]}`;
+  const thumbMatch = url.match(/drive\.google\.com\/thumbnail\?.*[?&]id=([^&]+)/i);
+  if (thumbMatch) return `gdrive:${thumbMatch[1]}`;
+  return `url:${url}`;
+}
+
+function dedupePhotoList(photos) {
+  const seen = new Set();
+  const out = [];
+  (photos || []).forEach((item) => {
+    if (!item) return;
+    const photo = typeof item === 'string' ? { url: item, caption: '' } : item;
+    const url = String(photo.url || '').trim();
+    const key = getPhotoDedupKey({ ...photo, url });
+    if (!url || !key || seen.has(key)) return;
+    seen.add(key);
+    out.push({ ...photo, url });
+  });
+  return out;
+}
+
 function countUniqueCityPhotos(city, visits) {
-  const urls = new Set();
+  const keys = new Set();
   const addPhotos = (list) => {
     (list || []).forEach((p) => {
-      const u = typeof p === 'string' ? p : p?.url || '';
-      if (u) urls.add(u);
+      const k = getPhotoDedupKey(p);
+      if (k) keys.add(k);
     });
   };
   addPhotos(city?.photos);
@@ -103,7 +164,7 @@ function countUniqueCityPhotos(city, visits) {
     (v?.spots || []).forEach((s) => addPhotos(s?.photos));
   });
   (city?.spots || []).forEach((s) => addPhotos(s?.photos));
-  return urls.size;
+  return keys.size;
 }
 
 function buildCitySignature(city, visits) {
@@ -111,8 +172,8 @@ function buildCitySignature(city, visits) {
   const visitSig = (visits || [])
     .map((v) => {
       const spots = Array.isArray(v?.spots) ? v.spots : [];
-      const spotPhotos = spots.reduce((sum, s) => sum + (Array.isArray(s?.photos) ? s.photos.length : 0), 0);
-      const vPhotos = Array.isArray(v?.photos) ? v.photos.length : 0;
+      const spotPhotos = spots.reduce((sum, s) => sum + dedupePhotoList(s?.photos).length, 0);
+      const vPhotos = dedupePhotoList(v?.photos).length;
       return `${v?.visit_id || v?.visit_start || ''}:${spots.length}:${spotPhotos}:${vPhotos}:${v?.summary || ''}`;
     })
     .join('|');
@@ -152,13 +213,32 @@ function groupSpotsByType(spots) {
   return Array.from(map.values());
 }
 
-function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth = 72) {
-  const grid = document.createElement('div');
-  grid.style.display = 'grid';
-  grid.style.gridTemplateColumns = `repeat(auto-fill, minmax(${minWidth}px, 1fr))`;
-  grid.style.gap = '6px';
+function extractDriveFileId(url) {
+  const str = String(url || '').trim();
+  if (!str) return '';
+  const lh3Match = str.match(/lh3\.googleusercontent\.com\/d\/([^/?#]+)/i);
+  if (lh3Match) return lh3Match[1];
+  const thumbMatch = str.match(/drive\.google\.com\/thumbnail\?.*[?&]id=([^&]+)/i);
+  if (thumbMatch) return thumbMatch[1];
+  const openMatch = str.match(/drive\.google\.com\/(?:file\/d\/|open\?.*[?&]id=)([^/?#&]+)/i);
+  return openMatch ? openMatch[1] : '';
+}
 
-  (photos || []).forEach((p) => {
+function buildRetryPhotoUrls(originalUrl) {
+  const base = String(originalUrl || '').trim();
+  const urls = [base];
+  const driveId = extractDriveFileId(base);
+  if (driveId) {
+    const thumbUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w600`;
+    const lh3Url = `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId)}`;
+    if (!urls.includes(thumbUrl)) urls.push(thumbUrl);
+    if (!urls.includes(lh3Url)) urls.push(lh3Url);
+  }
+  return urls;
+}
+
+function appendPhotoCards(grid, photos, fallbackAlt, thumbHeight) {
+  photos.forEach((p) => {
     const card = document.createElement('div');
     card.className = 'photo-card';
     card.style.margin = '0';
@@ -167,32 +247,122 @@ function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth 
     card.style.borderRadius = '6px';
 
     const img = document.createElement('img');
-    img.src = p.url;
-    img.alt = p.caption || fallbackAlt || '';
-    img.loading = 'lazy';
+    img.alt = fallbackAlt || '';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
     img.style.width = '100%';
     img.style.height = `${thumbHeight}px`;
     img.style.objectFit = 'cover';
     img.style.display = 'block';
+    img.style.background = 'rgba(30, 41, 59, 0.7)';
+
+    const candidates = buildRetryPhotoUrls(p.url);
+    const backoffMs = [1500, 3500, 7000, 12000];
+    let attempt = 0;
+
+    const scheduleLoad = (delayMs = 0) => {
+      enqueuePhotoLoad((done) => {
+        const start = () => {
+          const targetUrl = candidates[attempt % candidates.length];
+          if (!targetUrl) {
+            done();
+            return;
+          }
+
+          let settled = false;
+          const finishOnce = () => {
+            if (settled) return;
+            settled = true;
+            img.onload = null;
+            img.onerror = null;
+            done();
+          };
+
+          img.onload = () => {
+            finishOnce();
+          };
+
+          img.onerror = () => {
+            finishOnce();
+            if (attempt >= backoffMs.length) return;
+            const wait = backoffMs[attempt] + Math.floor(Math.random() * 500);
+            attempt += 1;
+            img.removeAttribute('src');
+            scheduleLoad(wait);
+          };
+
+          img.src = targetUrl;
+        };
+
+        if (delayMs > 0) {
+          window.setTimeout(start, delayMs);
+        } else {
+          start();
+        }
+      });
+    };
+
+    scheduleLoad(0);
+
     card.appendChild(img);
-
-    if (p.caption) {
-      const cap = document.createElement('div');
-      cap.className = 'photo-caption';
-      cap.textContent = p.caption;
-      cap.style.fontSize = '10px';
-      cap.style.padding = '2px 5px';
-      cap.style.whiteSpace = 'nowrap';
-      cap.style.overflow = 'hidden';
-      cap.style.textOverflow = 'ellipsis';
-      card.appendChild(cap);
-    }
-
-    card.onclick = () => lightbox.open(p.url, p.caption || '');
+    card.onclick = () => lightbox.open(img.currentSrc || p.url, p.caption || '');
     grid.appendChild(card);
   });
+}
 
-  return grid;
+function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth = 72) {
+  const uniquePhotos = dedupePhotoList(photos);
+  const wrapper = document.createElement('div');
+
+  const grid = document.createElement('div');
+  grid.style.display = 'grid';
+  grid.style.gridTemplateColumns = `repeat(auto-fill, minmax(${minWidth}px, 1fr))`;
+  grid.style.gap = '6px';
+
+  const initialPhotos = uniquePhotos.slice(0, INITIAL_PHOTO_LIMIT);
+  const remainingPhotos = uniquePhotos.slice(INITIAL_PHOTO_LIMIT);
+
+  appendPhotoCards(grid, initialPhotos, fallbackAlt, thumbHeight);
+  wrapper.appendChild(grid);
+
+  if (remainingPhotos.length > 0) {
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'btn-ghost';
+    toggleBtn.style.marginTop = '8px';
+    toggleBtn.style.padding = '5px 10px';
+    toggleBtn.style.fontSize = '12px';
+    toggleBtn.textContent = `もっと見る（+${remainingPhotos.length}枚）`;
+
+    let expanded = false;
+    let extraCards = [];
+
+    toggleBtn.addEventListener('click', () => {
+      if (!expanded) {
+        if (!extraCards.length) {
+          const beforeCount = grid.children.length;
+          appendPhotoCards(grid, remainingPhotos, fallbackAlt, thumbHeight);
+          extraCards = Array.from(grid.children).slice(beforeCount);
+        } else {
+          extraCards.forEach((el) => {
+            el.style.display = '';
+          });
+        }
+        expanded = true;
+        toggleBtn.textContent = '閉じる';
+      } else {
+        extraCards.forEach((el) => {
+          el.style.display = 'none';
+        });
+        expanded = false;
+        toggleBtn.textContent = `もっと見る（+${remainingPhotos.length}枚）`;
+      }
+    });
+
+    wrapper.appendChild(toggleBtn);
+  }
+
+  return wrapper;
 }
 
 function renderPhotos(_photos) {
@@ -301,7 +471,7 @@ function renderVisitTimeline(city, visits) {
     const dateRange = end && end !== start ? `${start} 〜 ${end}` : start || '日付未設定';
 
     const companions = splitCompanions(v.companions);
-    const vPhotos = Array.isArray(v.photos) ? v.photos : [];
+    const vPhotos = dedupePhotoList(v.photos);
     const vSpots = Array.isArray(v.spots) ? v.spots : [];
     const spotGroups = groupSpotsByType(vSpots);
 
@@ -466,7 +636,7 @@ function renderVisitTimeline(city, visits) {
             spotBox.appendChild(memo);
           }
 
-          const sPhotos = Array.isArray(s.photos) ? s.photos : [];
+          const sPhotos = dedupePhotoList(s.photos);
           if (sPhotos.length) {
             const grid = createCompactPhotoGrid(sPhotos, s.name, 52, 72);
             grid.style.marginTop = '6px';
@@ -659,13 +829,15 @@ function renderCityData(travelData, { preserveOpenVisits = false, skipIfUnchange
 
   if (!city) {
     document.getElementById('city-name').textContent = '都市データが見つかりません';
-    return;
+    return 0;
   }
 
   const visits = getSortedVisits(city);
   const nextSignature = buildCitySignature(city, visits);
+  const photoCount = countUniqueCityPhotos(city, visits);
+
   if (skipIfUnchanged && nextSignature && nextSignature === lastRenderedSignature) {
-    return;
+    return photoCount;
   }
 
   const openVisitKeys = new Set();
@@ -688,7 +860,6 @@ function renderCityData(travelData, { preserveOpenVisits = false, skipIfUnchange
   bindCityActions();
 
   const visitCount = visits.length > 0 ? visits.length : Number(city.visit_count) || 0;
-  const photoCount = countUniqueCityPhotos(city, visits);
 
   const country = (travelData.countries || []).find((c) => c.country_code === city.country_code);
   const countryEn = country?.country_name_en || city.country_code || '';
@@ -723,6 +894,8 @@ function renderCityData(travelData, { preserveOpenVisits = false, skipIfUnchange
   } else {
     openRequestedVisitFromUrl();
   }
+
+  return photoCount;
 }
 
 async function init() {
@@ -737,21 +910,66 @@ async function init() {
   const travelData = await loadTravelData('../data.json', {
     forceRefresh: hadForceFlag,
     onBackgroundUpdate: (latestData) => {
+      if (hadForceFlag) return;
+
+      const params = new URLSearchParams(window.location.search);
+      const idParam = params.get('id');
+      const keyParam = params.get('key');
+      const cities = latestData?.cities || [];
+      const nextCity =
+        cities.find((c) => keyParam && getCityDedupKey(c) === keyParam) ||
+        cities.find((c) => idParam && c.city_id === idParam) ||
+        cities[0];
+
+      if (!nextCity) return;
+
+      const currentCards = document.querySelectorAll('#city-visit-timeline .photo-card').length;
+      const currentButtons = document.querySelectorAll('#city-visit-timeline button').length;
+      const nextCount = countUniqueCityPhotos(nextCity, getSortedVisits(nextCity));
+
+      // すでにボタン付きで描画されているときに、少ないデータで上書きして消えるのを防ぐ
+      if (currentButtons > 0 && currentCards > 0 && nextCount < currentCards) return;
+
+      // 最新データで枚数が増えた／ボタンがまだ無いときは署名判定をリセットして再描画
+      if (nextCount > currentCards || currentButtons === 0) {
+        lastRenderedSignature = '';
+      }
+
       renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
     }
   });
   renderCityData(travelData);
 
+  // 初回描画直後に「写真が多いのにボタンがない」状態なら1回だけ再描画
+  window.setTimeout(() => {
+    const cards = document.querySelectorAll('#city-visit-timeline .photo-card').length;
+    const buttons = document.querySelectorAll('#city-visit-timeline button').length;
+    if (cards > INITIAL_PHOTO_LIMIT && buttons === 0 && currentCity) {
+      lastRenderedSignature = '';
+      renderCityData(
+        { cities: [currentCity], countries: travelData?.countries || [] },
+        { preserveOpenVisits: true, skipIfUnchanged: false }
+      );
+    }
+  }, 350);
+
   if (hadForceFlag) {
-    [1500, 3500].forEach((delay) => {
-      window.setTimeout(() => {
-        void loadTravelData('../data.json', { forceRefresh: true }).then((latestData) => {
-          if (latestData) {
-            renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
-          }
-        });
-      }, delay);
-    });
+    try {
+      sessionStorage.removeItem('voyage_force_refresh');
+      sessionStorage.removeItem('voyage_force_refresh_city');
+
+      // 編集から戻った直後に画像が欠ける対策として、1回だけフルリロード（無限ループ防止）
+      if (!sessionStorage.getItem(AUTO_RELOAD_ONCE_KEY)) {
+        sessionStorage.setItem(AUTO_RELOAD_ONCE_KEY, '1');
+        window.location.replace(window.location.href);
+        return;
+      }
+      sessionStorage.removeItem(AUTO_RELOAD_ONCE_KEY);
+    } catch (_) {}
+  } else {
+    try {
+      sessionStorage.removeItem(AUTO_RELOAD_ONCE_KEY);
+    } catch (_) {}
   }
 }
 

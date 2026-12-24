@@ -142,6 +142,24 @@ function normalizePhotos(list, fallbackSpotId = '', deletedUrls = null) {
     .filter(Boolean);
 }
 
+function mergePhotoLists(primaryList = [], secondaryList = [], fallbackSpotId = '', deletedUrls = null) {
+  const normalizedPrimary = normalizePhotos(primaryList, fallbackSpotId, deletedUrls);
+  const normalizedSecondary = normalizePhotos(secondaryList, fallbackSpotId, deletedUrls);
+  const map = new Map();
+
+  [...normalizedPrimary, ...normalizedSecondary].forEach((p, i) => {
+    const isDataUrl = typeof p.url === 'string' && p.url.startsWith('data:');
+    const dedupKey = isDataUrl
+      ? `data:${p.caption || ''}:${p.url.length}:${p.url.slice(0, 64)}`
+      : p.url || p.photo_id || `idx_${i}`;
+    if (!map.has(dedupKey)) {
+      map.set(dedupKey, p);
+    }
+  });
+
+  return Array.from(map.values());
+}
+
 function dedupeSpotsList(list) {
   const seen = new Set();
   return (Array.isArray(list) ? list : []).filter((s) => {
@@ -165,10 +183,7 @@ function mergeSpotsWithEditContext(stateSpots, editSpots, deletedUrls = null) {
         (orig.spot_id && s.spot_id && orig.spot_id === s.spot_id) ||
         (orig.name && s.name && orig.name === s.name && orig.type === s.type)
     );
-    const photos =
-      Array.isArray(s.photos) && s.photos.length
-        ? normalizePhotos(s.photos, s.spot_id || '', deletedUrls)
-        : normalizePhotos(matched?.photos, s.spot_id || '', deletedUrls);
+    const photos = mergePhotoLists(s.photos, matched?.photos, s.spot_id || '', deletedUrls);
     return {
       ...matched,
       ...s,
@@ -203,8 +218,8 @@ function syncEditContextIntoState() {
   }
 
   const editSpots = Array.isArray(ctx.spots) ? ctx.spots : [];
-  if (editSpots.length && !state.spots.length) {
-    state.spots = dedupeSpotsList(editSpots).map((s, idx) => ({
+  if (editSpots.length) {
+    state.spots = mergeSpotsWithEditContext(state.spots, editSpots, deletedUrls).map((s, idx) => ({
       spot_id: s.spot_id || `spot_${idx}`,
       type: s.type || 'landmark',
       type_label: SPOT_TYPE_LABELS[s.type] || s.type || '観光スポット',
@@ -215,8 +230,8 @@ function syncEditContextIntoState() {
   }
 
   const editPhotos = Array.isArray(ctx.photos) ? ctx.photos : [];
-  if (editPhotos.length && !state.photos.length) {
-    state.photos = normalizePhotos(editPhotos, '', deletedUrls);
+  if (editPhotos.length || state.photos.length) {
+    state.photos = mergePhotoLists(editPhotos, state.photos, '', deletedUrls);
   }
 }
 
@@ -490,9 +505,7 @@ form?.addEventListener('submit', async (e) => {
   const companionsText = companionsList.join(' / ');
 
   const mergedSpots = mergeSpotsWithEditContext(state.spots, editCtx?.spots, deletedUrls);
-  const mergedPhotos = state.photos.length
-    ? normalizePhotos(state.photos, '', deletedUrls)
-    : normalizePhotos(editCtx?.photos, '', deletedUrls);
+  const mergedPhotos = mergePhotoLists(editCtx?.photos, state.photos, '', deletedUrls);
 
   const current = loadStorage();
 
@@ -577,8 +590,8 @@ form?.addEventListener('submit', async (e) => {
       ...cityEntry,
       visits: nextVisits,
       visit_count: isEdit ? prev.visit_count || 1 : (prev.visit_count || 1) + 1,
-      photos: isEdit ? mergedPhotos : [...(prev.photos || []), ...cityEntry.photos],
-      spots: isEdit ? mergedSpots : [...(prev.spots || []), ...cityEntry.spots]
+      photos: isEdit ? mergedPhotos : mergePhotoLists(prev.photos, cityEntry.photos, '', deletedUrls),
+      spots: isEdit ? mergedSpots : dedupeSpotsList([...(prev.spots || []), ...cityEntry.spots])
     };
   } else {
     current.cities.push(cityEntry);
@@ -691,9 +704,10 @@ form?.addEventListener('submit', async (e) => {
   }
 
   try {
-    sessionStorage.setItem('voyage_force_refresh', '1');
-    sessionStorage.setItem('voyage_force_refresh_city', cityId);
-  } catch (_) {}
+        sessionStorage.removeItem('voyage_auto_reloaded_once');
+        sessionStorage.setItem('voyage_force_refresh', '1');
+        sessionStorage.setItem('voyage_force_refresh_city', cityId);
+      } catch (_) {}
 
   setStatus(
     isEdit

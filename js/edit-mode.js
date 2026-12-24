@@ -13,6 +13,23 @@ function extractPhotoUrl(photo) {
   return typeof photo === 'string' ? photo : photo?.url || '';
 }
 
+function attachImageWithRetry(img, url) {
+  let retried = false;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.style.background = 'rgba(30, 41, 59, 0.7)';
+
+  img.onerror = () => {
+    if (retried) return;
+    retried = true;
+    window.setTimeout(() => {
+      img.src = url;
+    }, 2000);
+  };
+
+  img.src = url;
+}
+
 function dedupeSpotsList(list) {
   const seen = new Set();
   return (Array.isArray(list) ? list : []).filter((s) => {
@@ -105,6 +122,7 @@ function renderSpotsEditor(spots, photos) {
   if (!listEl) return;
 
   listEl.innerHTML = '';
+  let globalPhotoIndex = 0;
 
   spots.forEach((spot, sIdx) => {
     spot.photos = Array.isArray(spot.photos) ? spot.photos : [];
@@ -190,9 +208,11 @@ function renderSpotsEditor(spots, photos) {
           'position:relative;width:88px;height:66px;border-radius:6px;overflow:hidden;border:1px solid rgba(148,163,184,0.25);';
 
         const img = document.createElement('img');
-        img.src = url;
         img.alt = p?.caption || spot.name || '';
         img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
+        attachImageWithRetry(img, url, globalPhotoIndex++, () => {
+          card.style.display = 'none';
+        });
 
         const delPhotoBtn = document.createElement('button');
         delPhotoBtn.type = 'button';
@@ -238,7 +258,7 @@ function renderStandalonePhotosEditor(photos, spots) {
   previewEl.style.cssText =
     'display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;margin-top:10px;';
 
-  filtered.forEach((p) => {
+  filtered.forEach((p, idxInGrid) => {
     const url = extractPhotoUrl(p);
     const idx = photos.indexOf(p);
 
@@ -247,9 +267,11 @@ function renderStandalonePhotosEditor(photos, spots) {
       'position:relative;border-radius:8px;overflow:hidden;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.45);';
 
     const img = document.createElement('img');
-    img.src = url;
     img.alt = p?.caption || '';
     img.style.cssText = 'width:100%;height:84px;object-fit:cover;display:block;';
+    attachImageWithRetry(img, url, idxInGrid, () => {
+      card.style.display = 'none';
+    });
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
@@ -331,6 +353,11 @@ export async function initEditMode() {
 
   const deletedPhotoUrls = new Set();
 
+  const rerender = () => {
+    renderSpotsEditor(spots, photos);
+    renderStandalonePhotosEditor(photos, spots);
+  };
+
   window.__VOYAGE_EDIT_CONTEXT__ = {
     mode: 'edit',
     scope,
@@ -340,7 +367,8 @@ export async function initEditMode() {
     visitIndex: visitIndexParam !== null ? Number(visitIndexParam) : null,
     spots,
     photos,
-    deletedPhotoUrls
+    deletedPhotoUrls,
+    rerender
   };
 
   // 基本項目反映
@@ -360,24 +388,51 @@ export async function initEditMode() {
   setVal('city_name_en', city.city_name_en);
   setVal('lat', city.lat);
   setVal('lng', city.lng);
-  setVal('companions', source?.companions);
   setVal('summary', source?.summary);
 
-  const rerender = () => {
-    renderSpotsEditor(spots, photos);
-    renderStandalonePhotosEditor(photos, spots);
-  };
+  // 同行者はチップ追加UI（+ 追加）に流して表示を揃える
+  const compInput = document.getElementById('companions');
+  if (compInput && source?.companions && !document.getElementById('companion-chip-list')?.children.length) {
+    compInput.value = String(source.companions);
+    compInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }
+
   rerender();
 
-  // フォーム下の #photos で追加された分を、既存写真を消さずに追記する
+  // フォーム下の #photos はキャプチャ相殺で edit-mode 側のみで追記（add.js 側の二重追加を防止）
   const photosInput = document.getElementById('photos');
-  photosInput?.addEventListener('change', async () => {
-    const added = await readFilesAsDataUrls(photosInput.files);
-    if (added.length) {
-      added.forEach((item) => deletedPhotoUrls.delete(extractPhotoUrl(item)));
-      photos.push(...added);
-      setTimeout(rerender, 60);
-    }
+  photosInput?.addEventListener(
+    'change',
+    async (e) => {
+      e.stopImmediatePropagation();
+      const added = await readFilesAsDataUrls(photosInput.files);
+      if (added.length) {
+        added.forEach((item) => deletedPhotoUrls.delete(extractPhotoUrl(item)));
+        photos.push(...added);
+        rerender();
+      }
+      photosInput.value = '';
+    },
+    true
+  );
+
+  // スポット追加ボタンも編集コンテキストの spots に反映して再描画
+  const addSpotBtn = document.getElementById('btn-add-spot');
+  addSpotBtn?.addEventListener('click', () => {
+    const selectEl = document.getElementById('spot_type');
+    const nameEl = document.getElementById('spot_name');
+    const name = nameEl?.value.trim();
+    if (!name) return;
+    const type = selectEl?.value || 'landmark';
+    spots.push({
+      spot_id: `spot_${Date.now()}_${spots.length}`,
+      type,
+      name,
+      memo: '',
+      photos: []
+    });
+    if (nameEl) nameEl.value = '';
+    rerender();
   });
 }
 

@@ -7,6 +7,8 @@ export const STAY_GAP_DAYS = 7;
 // GAS WebアプリのURLをここに設定（空文字なら data.json + localStorage のみで動作）
 export const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHufSS9aSC2xMsTLgU7mEWBjZ5C-t47BLu_3m6DOl3GBY-uVyLQ18vE4WGyA/exec';
 
+const BLOCKED_PHOTO_HOSTS = new Set(['images.unsplash.com']);
+
 export function getCityDedupKey(city) {
   const name = (city.city_name_en || city.city_name || '').trim().toLowerCase();
   const kind = (city.place_type || 'city').trim().toLowerCase();
@@ -28,6 +30,73 @@ export function getUniqueCountryCities(travelData, countryCode) {
   return unique;
 }
 
+function isValidPhotoUrl(raw) {
+  const url = String(raw || '').trim();
+  if (!url) return false;
+  const lower = url.toLowerCase();
+  if (lower === 'undefined' || lower === 'null' || lower === 'data:') return false;
+  if (lower.startsWith('data:')) {
+    return lower.startsWith('data:image/') && lower.includes(',');
+  }
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    if (BLOCKED_PHOTO_HOSTS.has(host)) return false;
+  } catch (_) {
+    return false;
+  }
+  return true;
+}
+
+function getPhotoDedupKey(photo) {
+  const url = normalizePhotoUrl(photo?.url || photo || '');
+  if (!url) return '';
+  const thumbMatch = url.match(/drive\.google\.com\/thumbnail\?.*[?&]id=([^&]+)/i);
+  if (thumbMatch) return `gdrive:${thumbMatch[1]}`;
+  const lh3Match = url.match(/lh3\.googleusercontent\.com\/d\/([^/?#]+)/i);
+  if (lh3Match) return `gdrive:${lh3Match[1]}`;
+  return `url:${url}`;
+}
+
+function dedupePhotosByUrl(list) {
+  const seen = new Set();
+  const out = [];
+  (list || []).forEach((p) => {
+    if (!p) return;
+    const item = typeof p === 'string' ? { url: p } : p;
+    const url = String(item.url || '').trim();
+    if (!isValidPhotoUrl(url)) return;
+    const key = getPhotoDedupKey({ ...item, url });
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push({ ...item, url });
+  });
+  return out;
+}
+
+function normalizePhotoUrl(raw) {
+  const url = String(raw || '').trim();
+  if (!url) return '';
+  const lh3Match = url.match(/lh3\.googleusercontent\.com\/d\/([^/?#]+)/i);
+  if (lh3Match) {
+    return `https://drive.google.com/thumbnail?id=${lh3Match[1]}&sz=w800`;
+  }
+  const thumbMatch = url.match(/drive\.google\.com\/thumbnail\?.*[?&]id=([^&]+)/i);
+  if (thumbMatch) {
+    return `https://drive.google.com/thumbnail?id=${thumbMatch[1]}&sz=w800`;
+  }
+  return url;
+}
+
+function parseVisitTimestamp(raw) {
+  const norm = normalizeDateField(raw);
+  const ymd = norm.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymd) return Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+  const ym = norm.match(/^(\d{4})-(\d{2})$/);
+  if (ym) return Date.UTC(Number(ym[1]), Number(ym[2]) - 1, 1);
+  const t = Date.parse(norm);
+  return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
+}
+
 function normalizeDateField(raw) {
   if (!raw) return '';
   const str = String(raw).trim();
@@ -46,16 +115,6 @@ function normalizeDateField(raw) {
   const mm = String(jst.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(jst.getUTCDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
-}
-
-function parseVisitTimestamp(raw) {
-  const norm = normalizeDateField(raw);
-  const ymd = norm.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (ymd) return Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
-  const ym = norm.match(/^(\d{4})-(\d{2})$/);
-  if (ym) return Date.UTC(Number(ym[1]), Number(ym[2]) - 1, 1);
-  const t = Date.parse(norm);
-  return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
 }
 
 function sortVisitsChronologically(visits) {
@@ -89,13 +148,14 @@ function normalizeSheetPayload(payload) {
   const photosByCity = new Map();
 
   rawPhotos.forEach((p) => {
-    if (!p?.url) return;
+    const url = String(p?.url || '').trim();
+    if (!isValidPhotoUrl(url)) return;
     const item = {
       photo_id: p.photo_id || '',
       spot_id: p.spot_id || '',
       visit_id: p.visit_id || '',
       city_id: p.city_id || '',
-      url: p.url,
+      url,
       caption: p.caption || '',
       taken_at: p.taken_at || ''
     };
@@ -129,7 +189,7 @@ function normalizeSheetPayload(payload) {
       type: s.type || 'landmark',
       name: s.name,
       memo: s.memo || '',
-      photos: spotId ? photosBySpot.get(spotId) || [] : []
+      photos: dedupePhotosByUrl(spotId ? photosBySpot.get(spotId) || [] : [])
     };
     if (s.visit_id) {
       const list = spotsByVisit.get(String(s.visit_id)) || [];
@@ -148,7 +208,7 @@ function normalizeSheetPayload(payload) {
     const key = String(v?.city_id || '');
     if (!key) return;
     const visitKey = String(v.visit_id || '');
-    const vPhotos = visitKey ? photosByVisit.get(visitKey) || [] : [];
+    const vPhotos = dedupePhotosByUrl(visitKey ? photosByVisit.get(visitKey) || [] : []);
     const vSpots = visitKey ? spotsByVisit.get(visitKey) || [] : [];
     const list = visitsByCity.get(key) || [];
     list.push({
@@ -161,23 +221,11 @@ function normalizeSheetPayload(payload) {
     visitsByCity.set(key, list);
   });
 
-  const linkedPhotoUrls = new Set(
-    rawPhotos
-      .filter((p) => p?.spot_id)
-      .map((p) => p.url)
-  );
-
   const cities = rawCities.map((c) => {
     const cityKey = String(c.city_id || '');
     const cc = String(c.country_code || '').trim().toUpperCase();
     const countryObj = countryByCode.get(cc);
     const visits = sortVisitsChronologically(visitsByCity.get(cityKey) || []);
-    const cityPhotos = [
-      ...(photosByCity.get(cityKey) || []),
-      ...visits.flatMap((v) => v.photos || [])
-    ]
-      .filter((p) => !p.spot_id && !linkedPhotoUrls.has(p.url))
-      .filter((p, idx, arr) => arr.findIndex((x) => x.url === p.url) === idx);
 
     const citySpots = [
       ...(spotsByCity.get(cityKey) || []),
@@ -187,6 +235,15 @@ function normalizeSheetPayload(payload) {
         (s.spot_id && arr.findIndex((x) => x.spot_id === s.spot_id) === idx) ||
         (!s.spot_id && arr.findIndex((x) => x.name === s.name && x.visit_id === s.visit_id) === idx)
     );
+
+    const spotPhotoKeys = new Set(
+      citySpots.flatMap((s) => (s.photos || []).map(getPhotoDedupKey)).filter(Boolean)
+    );
+
+    const cityPhotos = dedupePhotosByUrl([
+      ...(photosByCity.get(cityKey) || []),
+      ...visits.flatMap((v) => v.photos || [])
+    ]).filter((p) => !p.spot_id && !spotPhotoKeys.has(getPhotoDedupKey(p)));
 
     const datedVisits = visits.filter(
       (v) => parseVisitTimestamp(v?.visit_start || v?.taken_at || v?.visit_end) !== Number.POSITIVE_INFINITY
@@ -231,6 +288,27 @@ function normalizeSheetPayload(payload) {
   return { countries, cities };
 }
 
+function sanitizeCachePayload(data) {
+  const countries = Array.isArray(data?.countries) ? data.countries : [];
+  const cities = (Array.isArray(data?.cities) ? data.cities : []).map((c) => ({
+    ...c,
+    photos: dedupePhotosByUrl(c.photos),
+    spots: (Array.isArray(c.spots) ? c.spots : []).map((s) => ({
+      ...s,
+      photos: dedupePhotosByUrl(s.photos)
+    })),
+    visits: (Array.isArray(c.visits) ? c.visits : []).map((v) => ({
+      ...v,
+      photos: dedupePhotosByUrl(v.photos),
+      spots: (Array.isArray(v.spots) ? v.spots : []).map((s) => ({
+        ...s,
+        photos: dedupePhotosByUrl(s.photos)
+      }))
+    }))
+  }));
+  return { countries, cities };
+}
+
 function loadSheetCache() {
   try {
     const raw = localStorage.getItem(SHEET_CACHE_KEY);
@@ -239,7 +317,7 @@ function loadSheetCache() {
     if (!parsed || !Array.isArray(parsed.cities) || !Array.isArray(parsed.countries)) {
       return null;
     }
-    return parsed;
+    return sanitizeCachePayload(parsed);
   } catch (_) {
     return null;
   }
@@ -247,7 +325,7 @@ function loadSheetCache() {
 
 function saveSheetCache(data) {
   try {
-    localStorage.setItem(SHEET_CACHE_KEY, JSON.stringify(data));
+    localStorage.setItem(SHEET_CACHE_KEY, JSON.stringify(sanitizeCachePayload(data)));
   } catch (_) {}
 }
 
@@ -268,10 +346,60 @@ function buildCacheBustedUrl(url) {
   return `${url}${sep}_t=${Date.now()}`;
 }
 
+function mergeSpotLists(prevSpots, nextSpots) {
+  const map = new Map();
+  const put = (s) => {
+    if (!s || !s.name) return;
+    const key = s.spot_id
+      ? `id:${s.spot_id}`
+      : `name:${s.visit_id || ''}::${s.name}`;
+    const prev = map.get(key);
+    const mergedPhotos = dedupePhotosByUrl([
+      ...(prev?.photos || []),
+      ...(s.photos || [])
+    ]);
+    map.set(key, {
+      ...(prev || {}),
+      ...s,
+      photos: mergedPhotos
+    });
+  };
+  (prevSpots || []).forEach(put);
+  (nextSpots || []).forEach(put);
+  return Array.from(map.values());
+}
+
+function mergeVisitLists(prevVisits, nextVisits) {
+  const map = new Map();
+  const put = (v, idx) => {
+    if (!v) return;
+    const key = v.visit_id
+      ? `id:${v.visit_id}`
+      : `slot:${v.visit_start || ''}::${v.visit_end || ''}::${idx}`;
+    const prev = map.get(key);
+    const mergedPhotos = dedupePhotosByUrl([
+      ...(prev?.photos || []),
+      ...(v.photos || [])
+    ]);
+    const mergedSpots = mergeSpotLists(prev?.spots || [], v.spots || []);
+    map.set(key, {
+      ...(prev || {}),
+      ...v,
+      visit_start: normalizeDateField(v.visit_start || prev?.visit_start),
+      visit_end: normalizeDateField(v.visit_end || prev?.visit_end),
+      photos: mergedPhotos,
+      spots: mergedSpots
+    });
+  };
+  (prevVisits || []).forEach(put);
+  (nextVisits || []).forEach(put);
+  return sortVisitsChronologically(Array.from(map.values()));
+}
+
 export function mergeSavedData(baseData) {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return baseData;
+    if (!raw) return sanitizeCachePayload(baseData);
     const saved = JSON.parse(raw);
 
     const countryMap = new Map((baseData.countries || []).map((c) => [c.country_code, { ...c }]));
@@ -285,43 +413,36 @@ export function mergeSavedData(baseData) {
     });
 
     const cityMap = new Map();
-    const putCity = (c) => {
+    const putCity = (c, isSavedOverride = false) => {
       const key = getCityDedupKey(c);
       const prev = cityMap.get(key);
       if (!prev) {
-        const visits = sortVisitsChronologically(c.visits || []);
+        const visits = mergeVisitLists([], c.visits || []);
         cityMap.set(key, {
           ...c,
           place_type: normalizePlaceTypeValue(c.place_type),
           state: String(c.state || '').trim(),
+          photos: dedupePhotosByUrl(c.photos),
+          spots: mergeSpotLists([], c.spots || []),
           visits,
           visit_count: visits.length > 0 ? visits.length : c.visit_count || 0
         });
         return;
       }
 
-      const mergedVisits = sortVisitsChronologically([
-        ...(prev.visits || []),
-        ...(c.visits || [])
-      ]).filter(
-        (v, idx, arr) =>
-          !v.visit_id || arr.findIndex((x) => x.visit_id === v.visit_id) === idx
-      );
+      const mergedVisits = mergeVisitLists(prev.visits || [], c.visits || []);
+      const mergedSpots = mergeSpotLists(prev.spots || [], c.spots || []);
+      const mergedPhotos = dedupePhotosByUrl([...(prev.photos || []), ...(c.photos || [])]);
 
-      const mergedPhotos = [...(prev.photos || []), ...(c.photos || [])].filter(
-        (p, idx, arr) => arr.findIndex((x) => x.url === p.url) === idx
+      const spotPhotoKeys = new Set(
+        mergedSpots.flatMap((s) => (s.photos || []).map(getPhotoDedupKey)).filter(Boolean)
       );
-      const mergedSpots = [...(prev.spots || []), ...(c.spots || [])];
-
-      const linkedUrls = new Set([
-        ...mergedSpots.flatMap((s) => (s.photos || []).map((p) => p.url)),
-        ...mergedVisits.flatMap((v) => [
-          ...(v.photos || []).filter((p) => p.spot_id).map((p) => p.url),
-          ...(v.spots || []).flatMap((s) => (s.photos || []).map((p) => p.url))
-        ])
-      ]);
       const unlinkedPhotos = mergedPhotos.filter(
-        (p) => !p.spot_id && !linkedUrls.has(p.url)
+        (p) =>
+          !p.spot_id &&
+          (!isSavedOverride ||
+            !spotPhotoKeys.has(getPhotoDedupKey(p)) ||
+            (c.photos || []).some((x) => getPhotoDedupKey(x) === getPhotoDedupKey(p)))
       );
 
       cityMap.set(key, {
@@ -339,15 +460,15 @@ export function mergeSavedData(baseData) {
       });
     };
 
-    (baseData.cities || []).forEach(putCity);
-    (saved.cities || []).forEach(putCity);
+    (baseData.cities || []).forEach((c) => putCity(c, false));
+    (saved.cities || []).forEach((c) => putCity(c, true));
 
     return {
       countries: Array.from(countryMap.values()),
       cities: Array.from(cityMap.values())
     };
   } catch (_) {
-    return baseData;
+    return sanitizeCachePayload(baseData);
   }
 }
 
@@ -405,7 +526,7 @@ export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
     try {
       const sheetData = await fetchSheetTravelData(GAS_API_URL);
       if (sheetData && (sheetData.cities.length > 0 || sheetData.countries.length > 0)) {
-        return sheetData;
+        return mergeSavedData(sheetData);
       }
     } catch (err) {
       console.warn('GAS 強制更新失敗（キャッシュへフォールバック）:', err);
