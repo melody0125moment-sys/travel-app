@@ -11,9 +11,13 @@ import {
   renderSpots as renderSpotsUI,
   renderPhotoPreviews as renderPhotoPreviewsUI
 } from './add-media.js';
-
-const STORAGE_KEY = 'voyage_log_custom_data_v1';
-const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHufSS9aSC2xMsTLgU7mEWBjZ5C-t47BLu_3m6DOl3GBY-uVyLQ18vE4WGyA/exec';
+import {
+  GAS_API_URL,
+  FORCE_REFRESH_KEY,
+  FORCE_REFRESH_CITY_KEY,
+  clearTravelDataMemoryCache,
+  getCityDedupKey as getTravelCityDedupKey
+} from './travel-data.js';
 
 const SPOT_TYPE_LABELS = {
   world_heritage: '世界遺産',
@@ -46,63 +50,18 @@ function getCityDedupKey(city) {
   const name = (city.city_name_en || city.city_name || '').trim().toLowerCase();
   const kind = (city.place_type || 'city').trim().toLowerCase();
   const statePart = String(city.state_en || city.state || '').trim().toLowerCase();
-  return `${city.country_code || ''}__${kind}__${name}__${statePart}`;
+  return `${city.country_code || ''}__${kind}__${name}__${statePart}` || getTravelCityDedupKey(city);
 }
 
-function loadStorage() {
+function markSheetRefresh(cityId) {
+  clearTravelDataMemoryCache();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { countries: [], cities: [] };
-    const parsed = JSON.parse(raw);
-    return {
-      countries: Array.isArray(parsed.countries) ? parsed.countries : [],
-      cities: Array.isArray(parsed.cities) ? parsed.cities : []
-    };
-  } catch (_) {
-    return { countries: [], cities: [] };
-  }
-}
-
-function stripInlineImages(data) {
-  const copy = JSON.parse(JSON.stringify(data || { countries: [], cities: [] }));
-  const cleanPhotos = (list) => {
-    if (!Array.isArray(list)) return [];
-    return list.map((p) => {
-      if (!p || typeof p !== 'object') return p;
-      const isDataUrl = typeof p.url === 'string' && p.url.startsWith('data:');
-      return { ...p, url: isDataUrl ? '' : p.url };
-    });
-  };
-
-  if (Array.isArray(copy.photos)) copy.photos = cleanPhotos(copy.photos);
-  if (Array.isArray(copy.cities)) {
-    copy.cities = copy.cities.map((c) => ({
-      ...c,
-      photos: cleanPhotos(c.photos),
-      spots: Array.isArray(c.spots)
-        ? c.spots.map((s) => ({ ...s, photos: cleanPhotos(s.photos) }))
-        : [],
-      visits: Array.isArray(c.visits)
-        ? c.visits.map((v) => ({
-            ...v,
-            photos: cleanPhotos(v.photos),
-            spots: Array.isArray(v.spots)
-              ? v.spots.map((s) => ({ ...s, photos: cleanPhotos(s.photos) }))
-              : []
-          }))
-        : []
-    }));
-  }
-  return copy;
-}
-
-function saveStorage(data) {
-  try {
-    const lightweight = stripInlineImages(data);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(lightweight));
-  } catch (err) {
-    console.warn('localStorage保存をスキップしました:', err);
-  }
+    sessionStorage.removeItem('voyage_auto_reloaded_once');
+    sessionStorage.setItem(FORCE_REFRESH_KEY, '1');
+    if (cityId) {
+      sessionStorage.setItem(FORCE_REFRESH_CITY_KEY, cityId);
+    }
+  } catch (_) {}
 }
 
 function getSpotTypeLabel(spot) {
@@ -194,45 +153,6 @@ function mergeSpotsWithEditContext(stateSpots, editSpots, deletedUrls = null) {
   });
 
   return dedupeSpotsList(merged);
-}
-
-function syncEditContextIntoState() {
-  const ctx = window.__VOYAGE_EDIT_CONTEXT__;
-  if (!ctx || ctx.mode !== 'edit') return;
-
-  const deletedUrls = ctx.deletedPhotoUrls || null;
-  const source = ctx.scope === 'visit' && ctx.visit ? ctx.visit : ctx.city;
-  if (source?.companions && !state.companions.length) {
-    state.companions = String(source.companions)
-      .split(/[\/／・,、|]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const chipList = document.getElementById('companion-chip-list');
-    if (chipList && !chipList.children.length) {
-      const compInput = document.getElementById('companions');
-      if (compInput) {
-        compInput.value = state.companions.join(' / ');
-        compInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      }
-    }
-  }
-
-  const editSpots = Array.isArray(ctx.spots) ? ctx.spots : [];
-  if (editSpots.length) {
-    state.spots = mergeSpotsWithEditContext(state.spots, editSpots, deletedUrls).map((s, idx) => ({
-      spot_id: s.spot_id || `spot_${idx}`,
-      type: s.type || 'landmark',
-      type_label: SPOT_TYPE_LABELS[s.type] || s.type || '観光スポット',
-      name: s.name || '',
-      memo: s.memo || '',
-      photos: normalizePhotos(s.photos, s.spot_id || '', deletedUrls)
-    }));
-  }
-
-  const editPhotos = Array.isArray(ctx.photos) ? ctx.photos : [];
-  if (editPhotos.length || state.photos.length) {
-    state.photos = mergePhotoLists(editPhotos, state.photos, '', deletedUrls);
-  }
 }
 
 // 年月日セレクト初期化
@@ -391,6 +311,7 @@ document.getElementById('btn-geocode')?.addEventListener('click', async () => {
 });
 
 document.getElementById('btn-add-spot')?.addEventListener('click', () => {
+  if (window.__VOYAGE_EDIT_CONTEXT__?.mode === 'edit') return;
   const selectEl = document.getElementById('spot_type');
   const type = selectEl?.value || 'landmark';
   const typeLabel = selectEl?.selectedOptions?.[0]?.textContent?.trim() || type;
@@ -416,6 +337,7 @@ document.getElementById('btn-add-photo')?.addEventListener('click', () => {
 });
 
 document.getElementById('photos')?.addEventListener('change', async (e) => {
+  if (window.__VOYAGE_EDIT_CONTEXT__?.mode === 'edit') return;
   await appendFilesToState(Array.from(e.target.files || []), '', {
     state,
     setStatus,
@@ -440,8 +362,6 @@ form?.addEventListener('submit', async (e) => {
     submitBtn.textContent = isEdit ? '変更中...' : '保存中...';
   }
 
-  syncEditContextIntoState();
-
   const fd = new FormData(form);
   const countryCode = (fd.get('country_code') || editCtx?.city?.country_code || 'PH').toUpperCase();
   const countryName = String(fd.get('country_name') || '').trim();
@@ -463,29 +383,18 @@ form?.addEventListener('submit', async (e) => {
   const companionsList = Array.from(new Set([...state.companions, ...typedCompanions]));
   const companionsText = companionsList.join(' / ');
 
-  const mergedSpots = mergeSpotsWithEditContext(state.spots, editCtx?.spots, deletedUrls);
-  const mergedPhotos = mergePhotoLists(editCtx?.photos, state.photos, '', deletedUrls);
+  const mergedSpots = isEdit
+    ? dedupeSpotsList(editCtx.spots || []).map((s, idx) => ({
+        ...s,
+        spot_id: s.spot_id || `spot_${Date.now()}_${idx}`,
+        memo: s.memo ?? '',
+        photos: mergePhotoLists(s.photos, [], s.spot_id || '', deletedUrls)
+      }))
+    : mergeSpotsWithEditContext(state.spots, [], deletedUrls);
 
-  const current = loadStorage();
-
-  const countryIdx = current.countries.findIndex((c) => c.country_code === countryCode);
-  const countryEntry = {
-    country_code: countryCode,
-    country_name: countryName || countryCode,
-    country_name_en: countryNameEn,
-    region: fd.get('region') || REGION_BY_COUNTRY[countryCode] || 'WORLD',
-    memo: countryIdx >= 0 ? current.countries[countryIdx].memo : '',
-    visits: isEdit
-      ? current.countries[countryIdx]?.visits || []
-      : [
-          ...(countryIdx >= 0 && Array.isArray(current.countries[countryIdx].visits)
-            ? current.countries[countryIdx].visits
-            : []),
-          ...(visitStart || visitEnd ? [{ start: visitStart, end: visitEnd }] : [])
-        ]
-  };
-  if (countryIdx >= 0) current.countries[countryIdx] = { ...current.countries[countryIdx], ...countryEntry };
-  else current.countries.push(countryEntry);
+  const mergedPhotos = isEdit
+    ? mergePhotoLists(editCtx.photos || [], [], '', deletedUrls)
+    : mergePhotoLists([], state.photos, '', deletedUrls);
 
   const cityId =
     (isEdit && editCtx?.city?.city_id) ||
@@ -504,81 +413,36 @@ form?.addEventListener('submit', async (e) => {
     city_name: cityName,
     city_name_en: cityNameEn || cityName,
     lat,
-    lng,
-    visit_count: 1,
-    visit_dates: visitStart && visitEnd ? `${visitStart}〜${visitEnd}` : visitStart || visitEnd || '-',
-    companions: companionsText,
-    highlights: '',
-    summary: String(fd.get('summary') || '').trim(),
-    spots: mergedSpots,
-    photos: mergedPhotos
+    lng
   };
-
   const key = getCityDedupKey(cityEntry);
-  const cityIdx = current.cities.findIndex(
-    (c) => (isEdit && editCtx?.city?.city_id && c.city_id === editCtx.city.city_id) || getCityDedupKey(c) === key
+  const summaryText = String(fd.get('summary') || '').trim();
+  const regionText = fd.get('region') || REGION_BY_COUNTRY[countryCode] || 'WORLD';
+
+  const spotPhotos = mergedSpots.flatMap((s) =>
+    normalizePhotos(s.photos, s.spot_id || '', deletedUrls)
   );
-
-  if (cityIdx >= 0) {
-    const prev = current.cities[cityIdx];
-    const prevVisits = Array.isArray(prev.visits) ? prev.visits : [];
-    const updatedVisit = {
-      visit_id: visitId,
-      visit_start: visitStart,
-      visit_end: visitEnd,
-      companions: companionsText,
-      highlights: '',
-      summary: cityEntry.summary,
-      spots: mergedSpots,
-      photos: mergedPhotos
-    };
-    const nextVisits = isEdit
-      ? prevVisits.some((v) => String(v?.visit_id || v?.id || '') === String(visitId))
-        ? prevVisits.map((v) =>
-            String(v?.visit_id || v?.id || '') === String(visitId) ? { ...v, ...updatedVisit } : v
-          )
-        : prevVisits.map((v, idx) =>
-            editCtx?.visitIndex !== null && editCtx?.visitIndex !== undefined && idx === Number(editCtx.visitIndex)
-              ? { ...v, ...updatedVisit }
-              : v
-          )
-      : [...prevVisits, updatedVisit];
-
-    current.cities[cityIdx] = {
-      ...prev,
-      ...cityEntry,
-      visits: nextVisits,
-      visit_count: isEdit ? prev.visit_count || 1 : (prev.visit_count || 1) + 1,
-      photos: isEdit ? mergedPhotos : mergePhotoLists(prev.photos, cityEntry.photos, '', deletedUrls),
-      spots: isEdit ? mergedSpots : dedupeSpotsList([...(prev.spots || []), ...cityEntry.spots])
-    };
-  } else {
-    current.cities.push(cityEntry);
-  }
-
-  saveStorage(current);
+  const allPhotosMap = new Map();
+  [...mergedPhotos, ...spotPhotos].forEach((p, i) => {
+    if (!p?.url || deletedUrls?.has(p.url)) return;
+    const isDataUrl = typeof p.url === 'string' && p.url.startsWith('data:');
+    const dedupKey = isDataUrl
+      ? `data:${p.spot_id || ''}:${p.caption || ''}:${p.url.length}:${p.url.slice(0, 64)}`
+      : `${p.spot_id || ''}::${p.url}`;
+    if (!allPhotosMap.has(dedupKey)) {
+      allPhotosMap.set(dedupKey, {
+        photo_id: p.photo_id || `p_${Date.now()}_${i}`,
+        spot_id: p.spot_id || '',
+        url: p.url,
+        caption: p.caption || '',
+        taken_at: p.taken_at || visitStart || ''
+      });
+    }
+  });
+  const sheetPhotos = Array.from(allPhotosMap.values());
 
   if (GAS_API_URL) {
     try {
-      const spotPhotos = mergedSpots.flatMap((s) =>
-        normalizePhotos(s.photos, s.spot_id || '', deletedUrls)
-      );
-      const allPhotosMap = new Map();
-      [...mergedPhotos, ...spotPhotos].forEach((p, i) => {
-        if (!p?.url || deletedUrls?.has(p.url)) return;
-        const pid = p.photo_id || `p_${Date.now()}_${i}`;
-        if (!allPhotosMap.has(pid)) {
-          allPhotosMap.set(pid, {
-            photo_id: pid,
-            spot_id: p.spot_id || '',
-            url: p.url,
-            caption: p.caption || '',
-            taken_at: p.taken_at || visitStart || ''
-          });
-        }
-      });
-      const sheetPhotos = Array.from(allPhotosMap.values());
-
       setStatus(
         isEdit
           ? `「${cityName}」の変更をシートへ送信中（写真${sheetPhotos.length}枚）...`
@@ -598,44 +462,25 @@ form?.addEventListener('submit', async (e) => {
           country_code: countryCode,
           country_name: countryName || countryCode,
           country_name_en: countryNameEn,
-          region: countryEntry.region,
+          region: regionText,
           memo: '',
           lat: '',
           lng: ''
         },
-        city: {
-          city_id: cityId,
-          country_code: countryCode,
-          city_name: cityName,
-          city_name_en: cityNameEn || cityName,
-          state: stateName,
-          state_en: stateEn,
-          lat,
-          lng,
-          place_type: placeType
-        },
+        city: cityEntry,
         visit: {
           visit_id: visitId,
           visit_start: visitStart,
           visit_end: visitEnd,
           companions: companionsText,
           highlights: '',
-          summary: cityEntry.summary
+          summary: summaryText
         },
         spots: mergedSpots,
         photos: sheetPhotos
       });
 
       const payloadBytes = new Blob([payload]).size;
-      console.log('[VOYAGE SUBMIT]', {
-        action: isEdit ? (editScope === 'visit' ? 'updateVisit' : 'updateCity') : 'createRecord',
-        cityId,
-        visitId,
-        spotsCount: mergedSpots.length,
-        sheetPhotosCount: sheetPhotos.length,
-        payloadBytes
-      });
-
       const useKeepalive = payloadBytes < 60000;
       const fetchPromise = fetch(GAS_API_URL, {
         method: 'POST',
@@ -649,24 +494,19 @@ form?.addEventListener('submit', async (e) => {
         new Promise((resolve) => window.setTimeout(resolve, 6000))
       ]);
 
-      try {
-        sessionStorage.setItem('voyage_force_refresh', '1');
-        sessionStorage.setItem('voyage_force_refresh_city', cityId);
-      } catch (_) {}
+      markSheetRefresh(cityId);
     } catch (err) {
       console.warn('GAS送信スキップ/失敗:', err);
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.textContent = originalBtnText;
       }
+      setStatus('送信に失敗したかも。もう一度試してね', true);
+      return;
     }
   }
 
-  try {
-    sessionStorage.removeItem('voyage_auto_reloaded_once');
-    sessionStorage.setItem('voyage_force_refresh', '1');
-    sessionStorage.setItem('voyage_force_refresh_city', cityId);
-  } catch (_) {}
+  markSheetRefresh(cityId);
 
   setStatus(
     isEdit
@@ -686,7 +526,7 @@ form?.addEventListener('submit', async (e) => {
     } else {
       window.location.href = '../index.html';
     }
-  }, 1200);
+  }, 1500);
 });
 
 initDateSelects();

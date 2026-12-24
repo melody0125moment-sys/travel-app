@@ -231,8 +231,10 @@ function buildRetryPhotoUrls(originalUrl) {
   if (driveId) {
     const thumbUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w600`;
     const lh3Url = `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId)}`;
+    const ucUrl = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(driveId)}`;
     if (!urls.includes(thumbUrl)) urls.push(thumbUrl);
     if (!urls.includes(lh3Url)) urls.push(lh3Url);
+    if (!urls.includes(ucUrl)) urls.push(ucUrl);
   }
   return urls;
 }
@@ -465,7 +467,6 @@ function renderVisitTimeline(city, visits) {
     const vSpots = Array.isArray(v.spots) ? v.spots : [];
     const spotGroups = groupSpotsByType(vSpots);
 
-    // ヘッダは「#番号・日付・同行者バッジだけ」に絞る
     const summary = document.createElement('summary');
     summary.style.listStyle = 'none';
     summary.style.cursor = 'pointer';
@@ -526,12 +527,10 @@ function renderVisitTimeline(city, visits) {
 
     details.appendChild(summary);
 
-    // 開いた中身
     const body = document.createElement('div');
     body.style.padding = '10px 14px 14px';
     body.style.borderTop = '1px solid rgba(148, 163, 184, 0.14)';
 
-    // 各訪問記録の編集・削除ボタン（開いたエリアの右上）
     const actionRow = document.createElement('div');
     actionRow.className = 'visit-detail-actions';
     actionRow.style.display = 'flex';
@@ -585,7 +584,6 @@ function renderVisitTimeline(city, visits) {
       body.appendChild(p);
     }
 
-    // 種別ごとの開閉（世界遺産（〇件）、観光スポット（〇件）…）
     if (spotGroups.length) {
       const groupsWrap = document.createElement('div');
       groupsWrap.style.marginTop = v.summary ? '12px' : '0';
@@ -651,10 +649,12 @@ function renderVisitTimeline(city, visits) {
       body.appendChild(groupsWrap);
     }
 
-    // スポット未紐づけの回写真＋都市全体の写真をまとめて表示（重複は除外）
     const baseUnlinked = vPhotos.filter((p) => !p.spot_id);
-    const cityPhotos = idx === visits.length - 1 ? dedupePhotoList(city?.photos) : [];
-    const unlinkedPhotos = dedupePhotoList([...baseUnlinked, ...cityPhotos]);
+    const orphanCityPhotos =
+      idx === visits.length - 1
+        ? dedupePhotoList(city?.photos).filter((p) => !p.spot_id && !p.visit_id)
+        : [];
+    const unlinkedPhotos = dedupePhotoList([...baseUnlinked, ...orphanCityPhotos]);
     if (unlinkedPhotos.length) {
       const label = document.createElement('div');
       label.className = 'section-title city-unlinked-photos-title';
@@ -824,37 +824,24 @@ function renderCityData(travelData, { preserveOpenVisits = false, skipIfUnchange
 }
 
 async function init() {
-  let hadForceFlag = false;
-  try {
-    hadForceFlag = Boolean(
-      sessionStorage.getItem('voyage_force_refresh') ||
-        sessionStorage.getItem('voyage_force_refresh_city')
-    );
-  } catch (_) {}
-
   const travelData = await loadTravelData('../data.json', {
-    forceRefresh: hadForceFlag
-  });
-  renderCityData(travelData);
-
-  if (hadForceFlag) {
-    try {
-      sessionStorage.removeItem('voyage_force_refresh');
-      sessionStorage.removeItem('voyage_force_refresh_city');
-    } catch (_) {}
-  }
-}
-
-window.addEventListener('pageshow', (e) => {
-  if (e.persisted) {
-    void loadTravelData('../data.json', {
-      forceRefresh: true
-    }).then((latestData) => {
+    onBackgroundUpdate: (latestData) => {
       if (latestData) {
         renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
       }
-    });
-  }
+    }
+  });
+  renderCityData(travelData);
+}
+
+window.addEventListener('pageshow', () => {
+  void loadTravelData('../data.json', {
+    forceRefresh: true
+  }).then((latestData) => {
+    if (latestData) {
+      renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
+    }
+  });
 });
 
 init();

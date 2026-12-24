@@ -4,10 +4,20 @@ export const FORCE_REFRESH_KEY = 'voyage_force_refresh';
 export const FORCE_REFRESH_CITY_KEY = 'voyage_force_refresh_city';
 export const STAY_GAP_DAYS = 7;
 
-// GAS WebアプリのURLをここに設定（空文字なら data.json + localStorage のみで動作）
+// GAS WebアプリのURLをここに設定（空文字なら data.json のみで動作）
 export const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHufSS9aSC2xMsTLgU7mEWBjZ5C-t47BLu_3m6DOl3GBY-uVyLQ18vE4WGyA/exec';
 
 const BLOCKED_PHOTO_HOSTS = new Set(['images.unsplash.com']);
+const MEMORY_CACHE_TTL_MS = 15000;
+
+let sheetMemoryCache = {
+  data: null,
+  fetchedAt: 0
+};
+
+export function clearTravelDataMemoryCache() {
+  sheetMemoryCache = { data: null, fetchedAt: 0 };
+}
 
 export function getCityDedupKey(city) {
   const name = (city.city_name_en || city.city_name || '').trim().toLowerCase();
@@ -241,9 +251,8 @@ function normalizeSheetPayload(payload) {
     );
 
     const cityPhotos = dedupePhotosByUrl([
-      ...(photosByCity.get(cityKey) || []),
-      ...visits.flatMap((v) => v.photos || [])
-    ]).filter((p) => !p.spot_id && !spotPhotoKeys.has(getPhotoDedupKey(p)));
+      ...(photosByCity.get(cityKey) || [])
+    ]).filter((p) => !p.spot_id && !p.visit_id && !spotPhotoKeys.has(getPhotoDedupKey(p)));
 
     const datedVisits = visits.filter(
       (v) => parseVisitTimestamp(v?.visit_start || v?.taken_at || v?.visit_end) !== Number.POSITIVE_INFINITY
@@ -288,7 +297,7 @@ function normalizeSheetPayload(payload) {
   return { countries, cities };
 }
 
-function sanitizeCachePayload(data) {
+function sanitizeDatasetPayload(data) {
   const countries = Array.isArray(data?.countries) ? data.countries : [];
   const cities = (Array.isArray(data?.cities) ? data.cities : []).map((c) => ({
     ...c,
@@ -309,26 +318,6 @@ function sanitizeCachePayload(data) {
   return { countries, cities };
 }
 
-function loadSheetCache() {
-  try {
-    const raw = localStorage.getItem(SHEET_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.cities) || !Array.isArray(parsed.countries)) {
-      return null;
-    }
-    return sanitizeCachePayload(parsed);
-  } catch (_) {
-    return null;
-  }
-}
-
-function saveSheetCache(data) {
-  try {
-    localStorage.setItem(SHEET_CACHE_KEY, JSON.stringify(sanitizeCachePayload(data)));
-  } catch (_) {}
-}
-
 function consumeForceRefreshFlag() {
   try {
     const flag = sessionStorage.getItem(FORCE_REFRESH_KEY) || sessionStorage.getItem(FORCE_REFRESH_CITY_KEY);
@@ -346,130 +335,9 @@ function buildCacheBustedUrl(url) {
   return `${url}${sep}_t=${Date.now()}`;
 }
 
-function mergeSpotLists(prevSpots, nextSpots) {
-  const map = new Map();
-  const put = (s) => {
-    if (!s || !s.name) return;
-    const key = s.spot_id
-      ? `id:${s.spot_id}`
-      : `name:${s.visit_id || ''}::${s.name}`;
-    const prev = map.get(key);
-    const mergedPhotos = dedupePhotosByUrl([
-      ...(prev?.photos || []),
-      ...(s.photos || [])
-    ]);
-    map.set(key, {
-      ...(prev || {}),
-      ...s,
-      photos: mergedPhotos
-    });
-  };
-  (prevSpots || []).forEach(put);
-  (nextSpots || []).forEach(put);
-  return Array.from(map.values());
-}
-
-function mergeVisitLists(prevVisits, nextVisits) {
-  const map = new Map();
-  const put = (v, idx) => {
-    if (!v) return;
-    const key = v.visit_id
-      ? `id:${v.visit_id}`
-      : `slot:${v.visit_start || ''}::${v.visit_end || ''}::${idx}`;
-    const prev = map.get(key);
-    const mergedPhotos = dedupePhotosByUrl([
-      ...(prev?.photos || []),
-      ...(v.photos || [])
-    ]);
-    const mergedSpots = mergeSpotLists(prev?.spots || [], v.spots || []);
-    map.set(key, {
-      ...(prev || {}),
-      ...v,
-      visit_start: normalizeDateField(v.visit_start || prev?.visit_start),
-      visit_end: normalizeDateField(v.visit_end || prev?.visit_end),
-      photos: mergedPhotos,
-      spots: mergedSpots
-    });
-  };
-  (prevVisits || []).forEach(put);
-  (nextVisits || []).forEach(put);
-  return sortVisitsChronologically(Array.from(map.values()));
-}
-
+// ローカルストレージ使用禁止のため、シート正本データをそのまま返す互換関数
 export function mergeSavedData(baseData) {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return sanitizeCachePayload(baseData);
-    const saved = JSON.parse(raw);
-
-    const countryMap = new Map((baseData.countries || []).map((c) => [c.country_code, { ...c }]));
-    (saved.countries || []).forEach((c) => {
-      const prev = countryMap.get(c.country_code) || {};
-      countryMap.set(c.country_code, {
-        ...prev,
-        ...c,
-        visits: Array.isArray(c.visits) ? c.visits : prev.visits || []
-      });
-    });
-
-    const cityMap = new Map();
-    const putCity = (c, isSavedOverride = false) => {
-      const key = getCityDedupKey(c);
-      const prev = cityMap.get(key);
-      if (!prev) {
-        const visits = mergeVisitLists([], c.visits || []);
-        cityMap.set(key, {
-          ...c,
-          place_type: normalizePlaceTypeValue(c.place_type),
-          state: String(c.state || '').trim(),
-          photos: dedupePhotosByUrl(c.photos),
-          spots: mergeSpotLists([], c.spots || []),
-          visits,
-          visit_count: visits.length > 0 ? visits.length : c.visit_count || 0
-        });
-        return;
-      }
-
-      const mergedVisits = mergeVisitLists(prev.visits || [], c.visits || []);
-      const mergedSpots = mergeSpotLists(prev.spots || [], c.spots || []);
-      const mergedPhotos = dedupePhotosByUrl([...(prev.photos || []), ...(c.photos || [])]);
-
-      const spotPhotoKeys = new Set(
-        mergedSpots.flatMap((s) => (s.photos || []).map(getPhotoDedupKey)).filter(Boolean)
-      );
-      const unlinkedPhotos = mergedPhotos.filter(
-        (p) =>
-          !p.spot_id &&
-          (!isSavedOverride ||
-            !spotPhotoKeys.has(getPhotoDedupKey(p)) ||
-            (c.photos || []).some((x) => getPhotoDedupKey(x) === getPhotoDedupKey(p)))
-      );
-
-      cityMap.set(key, {
-        ...prev,
-        ...c,
-        place_type: normalizePlaceTypeValue(c.place_type || prev.place_type),
-        state: String(c.state || prev.state || '').trim(),
-        visits: mergedVisits,
-        visit_count:
-          mergedVisits.length > 0
-            ? mergedVisits.length
-            : Math.max(prev.visit_count || 0, c.visit_count || 0),
-        photos: unlinkedPhotos,
-        spots: mergedSpots
-      });
-    };
-
-    (baseData.cities || []).forEach((c) => putCity(c, false));
-    (saved.cities || []).forEach((c) => putCity(c, true));
-
-    return {
-      countries: Array.from(countryMap.values()),
-      cities: Array.from(cityMap.values())
-    };
-  } catch (_) {
-    return sanitizeCachePayload(baseData);
-  }
+  return sanitizeDatasetPayload(baseData);
 }
 
 export async function fetchSheetTravelData(apiUrl = GAS_API_URL) {
@@ -482,7 +350,7 @@ export async function fetchSheetTravelData(apiUrl = GAS_API_URL) {
   }
   const normalized = normalizeSheetPayload(payload);
   if (normalized.cities.length > 0 || normalized.countries.length > 0) {
-    saveSheetCache(normalized);
+    sheetMemoryCache = { data: normalized, fetchedAt: Date.now() };
   }
   return normalized;
 }
@@ -490,70 +358,59 @@ export async function fetchSheetTravelData(apiUrl = GAS_API_URL) {
 export async function refreshTravelDataInBackground(dataJsonUrl = 'data.json', onUpdate) {
   if (!GAS_API_URL || typeof onUpdate !== 'function') return null;
 
-  let baseData = { countries: [], cities: [] };
-  try {
-    const res = await fetch(buildCacheBustedUrl(dataJsonUrl), { cache: 'no-store' });
-    if (res.ok) baseData = await res.json();
-  } catch (_) {}
-
   try {
     const sheetData = await fetchSheetTravelData(GAS_API_URL);
     if (sheetData && (sheetData.cities.length > 0 || sheetData.countries.length > 0)) {
-      const merged = mergeSavedData(sheetData);
-      onUpdate(merged);
-      return merged;
+      onUpdate(sheetData);
+      return sheetData;
     }
   } catch (err) {
     console.warn('GAS バックグラウンド更新失敗:', err);
   }
 
-  return mergeSavedData(baseData);
+  let baseData = { countries: [], cities: [] };
+  try {
+    const res = await fetch(buildCacheBustedUrl(dataJsonUrl), { cache: 'no-store' });
+    if (res.ok) baseData = sanitizeDatasetPayload(await res.json());
+  } catch (_) {}
+  return baseData;
 }
 
 export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
   const { onBackgroundUpdate, forceRefresh = false } = options;
   const shouldForceRefresh = Boolean(forceRefresh) || consumeForceRefreshFlag();
 
-  let baseData = { countries: [], cities: [] };
+  if (shouldForceRefresh) {
+    clearTravelDataMemoryCache();
+  }
+
+  if (GAS_API_URL) {
+    const now = Date.now();
+    if (!shouldForceRefresh && sheetMemoryCache.data && now - sheetMemoryCache.fetchedAt < MEMORY_CACHE_TTL_MS) {
+      if (typeof onBackgroundUpdate === 'function') {
+        void refreshTravelDataInBackground(dataJsonUrl, onBackgroundUpdate);
+      }
+      return sheetMemoryCache.data;
+    }
+
+    try {
+      const sheetData = await fetchSheetTravelData(GAS_API_URL);
+      if (sheetData && (sheetData.cities.length > 0 || sheetData.countries.length > 0)) {
+        return sheetData;
+      }
+    } catch (err) {
+      console.warn('GAS 読み込み失敗（data.json へフォールバック）:', err);
+    }
+  }
+
   try {
     const res = await fetch(buildCacheBustedUrl(dataJsonUrl), { cache: 'no-store' });
-    if (res.ok) baseData = await res.json();
+    if (res.ok) return sanitizeDatasetPayload(await res.json());
   } catch (err) {
     console.warn('data.json 読み込み失敗:', err);
   }
 
-  if (GAS_API_URL && shouldForceRefresh) {
-    try {
-      const sheetData = await fetchSheetTravelData(GAS_API_URL);
-      if (sheetData && (sheetData.cities.length > 0 || sheetData.countries.length > 0)) {
-        return mergeSavedData(sheetData);
-      }
-    } catch (err) {
-      console.warn('GAS 強制更新失敗（キャッシュへフォールバック）:', err);
-    }
-  }
-
-  const cachedSheet = loadSheetCache();
-  if (GAS_API_URL && cachedSheet && (cachedSheet.cities.length > 0 || cachedSheet.countries.length > 0)) {
-    const initial = mergeSavedData(cachedSheet);
-    if (typeof onBackgroundUpdate === 'function') {
-      void refreshTravelDataInBackground(dataJsonUrl, onBackgroundUpdate);
-    }
-    return initial;
-  }
-
-  if (GAS_API_URL) {
-    try {
-      const sheetData = await fetchSheetTravelData(GAS_API_URL);
-      if (sheetData && (sheetData.cities.length > 0 || sheetData.countries.length > 0)) {
-        return mergeSavedData(sheetData);
-      }
-    } catch (err) {
-      console.warn('GAS 読み込み失敗（ローカルへフォールバック）:', err);
-    }
-  }
-
-  return mergeSavedData(baseData);
+  return { countries: [], cities: [] };
 }
 
 function toDayNumber(raw) {

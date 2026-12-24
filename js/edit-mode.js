@@ -1,4 +1,5 @@
 import { loadTravelData, getCityDedupKey } from './travel-data.js';
+import { readImageFile } from './add-media.js';
 
 const SPOT_LABELS = {
   world_heritage: '世界遺産',
@@ -13,18 +14,42 @@ function extractPhotoUrl(photo) {
   return typeof photo === 'string' ? photo : photo?.url || '';
 }
 
+function buildRetryUrls(url) {
+  const base = String(url || '').trim();
+  const urls = [base];
+  const driveMatch =
+    base.match(/lh3\.googleusercontent\.com\/d\/([^/?#]+)/i) ||
+    base.match(/drive\.google\.com\/thumbnail\?.*[?&]id=([^&]+)/i) ||
+    base.match(/drive\.google\.com\/(?:file\/d\/|open\?.*[?&]id=)([^/?#&]+)/i);
+  if (driveMatch?.[1]) {
+    const id = encodeURIComponent(driveMatch[1]);
+    const candidates = [
+      `https://drive.google.com/thumbnail?id=${id}&sz=w600`,
+      `https://lh3.googleusercontent.com/d/${id}`,
+      `https://drive.google.com/uc?export=view&id=${id}`
+    ];
+    candidates.forEach((c) => {
+      if (!urls.includes(c)) urls.push(c);
+    });
+  }
+  return urls;
+}
+
 function attachImageWithRetry(img, url, _index = 0, onFail = null) {
-  let retried = false;
+  const candidates = buildRetryUrls(url);
+  let attempt = 0;
   img.loading = 'lazy';
   img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
   img.style.background = 'rgba(30, 41, 59, 0.7)';
 
   img.onerror = () => {
-    if (!retried) {
-      retried = true;
+    attempt += 1;
+    if (attempt < candidates.length * 2) {
+      const nextUrl = candidates[attempt % candidates.length];
       window.setTimeout(() => {
-        img.src = url;
-      }, 2000);
+        img.src = nextUrl;
+      }, 1500 * attempt);
       return;
     }
     if (typeof onFail === 'function') {
@@ -32,7 +57,7 @@ function attachImageWithRetry(img, url, _index = 0, onFail = null) {
     }
   };
 
-  img.src = url;
+  img.src = candidates[0];
 }
 
 function dedupeSpotsList(list) {
@@ -48,24 +73,24 @@ function dedupeSpotsList(list) {
   });
 }
 
-function readFilesAsDataUrls(files) {
-  return Promise.all(
-    Array.from(files || []).map(
-      (file) =>
-        new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () =>
-            resolve({
-              photo_id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              url: String(reader.result || ''),
-              caption: file.name || '',
-              taken_at: ''
-            });
-          reader.onerror = () => resolve(null);
-          reader.readAsDataURL(file);
-        })
-    )
-  ).then((list) => list.filter((x) => x && x.url));
+async function readFilesAsDataUrls(files) {
+  const results = [];
+  for (const file of Array.from(files || [])) {
+    try {
+      const item = await readImageFile(file);
+      if (item?.url) {
+        results.push({
+          photo_id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          url: item.url,
+          caption: item.caption || file.name || '',
+          taken_at: ''
+        });
+      }
+    } catch (err) {
+      console.warn('[edit-mode] 画像読み込み失敗:', file?.name, err);
+    }
+  }
+  return results;
 }
 
 function openDeleteConfirmModal({ title, description, onConfirm }) {
@@ -300,6 +325,22 @@ function renderStandalonePhotosEditor(photos, spots) {
   });
 }
 
+function applyDateToSelects(rawDate, prefix) {
+  if (!rawDate) return;
+  const m = String(rawDate).trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (!m) return;
+  const yEl = document.getElementById(`${prefix}_year`);
+  const mEl = document.getElementById(`${prefix}_month`);
+  const dEl = document.getElementById(`${prefix}_day`);
+  const hEl = document.getElementById(prefix);
+  if (yEl) yEl.value = m[1];
+  if (mEl) mEl.value = String(Number(m[2])).padStart(2, '0');
+  if (dEl) dEl.value = String(Number(m[3])).padStart(2, '0');
+  if (hEl) {
+    hEl.value = `${m[1]}-${String(Number(m[2])).padStart(2, '0')}-${String(Number(m[3])).padStart(2, '0')}`;
+  }
+}
+
 export async function initEditMode() {
   const params = new URLSearchParams(window.location.search);
   if (params.get('mode') !== 'edit') return;
@@ -318,7 +359,7 @@ export async function initEditMode() {
   const heading = document.querySelector('.add-header h2');
   if (heading) heading.textContent = scope === 'visit' ? '訪問記録を編集' : '旅行記録を編集';
 
-  const travelData = await loadTravelData('../data.json').catch(() => null);
+  const travelData = await loadTravelData('../data.json', { forceRefresh: true }).catch(() => null);
   const city = (travelData?.cities || []).find(
     (c) => (keyParam && getCityDedupKey(c) === keyParam) || (idParam && String(c.city_id) === idParam)
   );
@@ -380,7 +421,6 @@ export async function initEditMode() {
     rerender
   };
 
-  // 基本項目反映
   const setVal = (id, v) => {
     const el = document.getElementById(id);
     if (el && v !== undefined && v !== null && v !== '') {
@@ -398,8 +438,9 @@ export async function initEditMode() {
   setVal('lat', city.lat);
   setVal('lng', city.lng);
   setVal('summary', source?.summary);
+  applyDateToSelects(source?.visit_start, 'visit_start');
+  applyDateToSelects(source?.visit_end, 'visit_end');
 
-  // 同行者はチップ追加UI（+ 追加）に流して表示を揃える
   const compInput = document.getElementById('companions');
   if (compInput && source?.companions && !document.getElementById('companion-chip-list')?.children.length) {
     compInput.value = String(source.companions);
@@ -408,7 +449,6 @@ export async function initEditMode() {
 
   rerender();
 
-  // フォーム下の #photos はキャプチャ相殺で edit-mode 側のみで追記（add.js 側の二重追加を防止）
   const photosInput = document.getElementById('photos');
   photosInput?.addEventListener(
     'change',
@@ -425,24 +465,28 @@ export async function initEditMode() {
     true
   );
 
-  // スポット追加ボタンも編集コンテキストの spots に反映して再描画
   const addSpotBtn = document.getElementById('btn-add-spot');
-  addSpotBtn?.addEventListener('click', () => {
-    const selectEl = document.getElementById('spot_type');
-    const nameEl = document.getElementById('spot_name');
-    const name = nameEl?.value.trim();
-    if (!name) return;
-    const type = selectEl?.value || 'landmark';
-    spots.push({
-      spot_id: `spot_${Date.now()}_${spots.length}`,
-      type,
-      name,
-      memo: '',
-      photos: []
-    });
-    if (nameEl) nameEl.value = '';
-    rerender();
-  });
+  addSpotBtn?.addEventListener(
+    'click',
+    (e) => {
+      e.stopImmediatePropagation();
+      const selectEl = document.getElementById('spot_type');
+      const nameEl = document.getElementById('spot_name');
+      const name = nameEl?.value.trim();
+      if (!name) return;
+      const type = selectEl?.value || 'landmark';
+      spots.push({
+        spot_id: `spot_${Date.now()}_${spots.length}`,
+        type,
+        name,
+        memo: '',
+        photos: []
+      });
+      if (nameEl) nameEl.value = '';
+      rerender();
+    },
+    true
+  );
 }
 
 initEditMode();

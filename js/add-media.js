@@ -1,3 +1,27 @@
+async function loadBitmapOrImage(file) {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      return await createImageBitmap(file);
+    } catch (_) {
+      // フォールバックへ
+    }
+  }
+
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
+  });
+}
+
 export async function readImageFile(file, spotId = '') {
   let gps = null;
   if (window.exifr?.gps) {
@@ -7,16 +31,25 @@ export async function readImageFile(file, spotId = '') {
   }
 
   const caption = file.name.replace(/\.[^.]+$/, '');
-  const bitmap = await createImageBitmap(file);
+  const source = await loadBitmapOrImage(file);
+  const width = source.width || source.naturalWidth || 1;
+  const height = source.height || source.naturalHeight || 1;
+
   const maxSide = 800;
-  const longest = Math.max(bitmap.width, bitmap.height);
+  const longest = Math.max(width, height);
   const scale = longest > maxSide ? maxSide / longest : 1;
 
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+
+  if (typeof source.close === 'function') {
+    try {
+      source.close();
+    } catch (_) {}
+  }
 
   const dataUrl = canvas.toDataURL('image/webp', 0.65);
 
@@ -25,17 +58,33 @@ export async function readImageFile(file, spotId = '') {
 
 export async function appendFilesToState(files, spotId = '', { state, setStatus, onRender }) {
   if (!files.length) return;
-  setStatus('読み込み中...');
-  for (const file of files) {
-    const item = await readImageFile(file, spotId);
-    state.photos.push(item);
-    if (item.gps?.latitude && item.gps?.longitude && !document.getElementById('lat').value) {
-      document.getElementById('lat').value = item.gps.latitude.toFixed(6);
-      document.getElementById('lng').value = item.gps.longitude.toFixed(6);
+  setStatus?.('読み込み中...');
+  let addedCount = 0;
+
+  try {
+    for (const file of files) {
+      try {
+        const item = await readImageFile(file, spotId);
+        state.photos.push(item);
+        addedCount += 1;
+        const latEl = document.getElementById('lat');
+        const lngEl = document.getElementById('lng');
+        if (item.gps?.latitude && item.gps?.longitude && latEl && lngEl && !latEl.value) {
+          latEl.value = item.gps.latitude.toFixed(6);
+          lngEl.value = item.gps.longitude.toFixed(6);
+        }
+      } catch (err) {
+        console.warn('[add-media] 画像読み込み失敗:', file?.name, err);
+      }
+    }
+    onRender?.();
+  } finally {
+    if (addedCount > 0) {
+      setStatus?.(`${addedCount}枚追加したよ`);
+    } else {
+      setStatus?.('画像の読み込みに失敗したよ', true);
     }
   }
-  onRender();
-  setStatus(`${files.length}枚追加したよ`);
 }
 
 export function renderSpots({ state, getSpotTypeLabel, onFilesSelected, onRender }) {
