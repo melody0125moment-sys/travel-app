@@ -193,6 +193,38 @@ let searchTimer = null;
 let searchSeq = 0;
 let searchAbort = null;
 
+const regionDisplayJa =
+  typeof Intl?.DisplayNames === 'function'
+    ? new Intl.DisplayNames(['ja'], { type: 'region' })
+    : null;
+
+const REGION_CODES = (() => {
+  if (!regionDisplayJa) return [];
+  const codes = [];
+  for (let a = 65; a <= 90; a++) {
+    for (let b = 65; b <= 90; b++) {
+      const code = String.fromCharCode(a, b);
+      const name = regionDisplayJa.of(code);
+      if (name && name !== code) codes.push({ code, name });
+    }
+  }
+  return codes;
+})();
+
+function findMatchingRegionCodes(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return [];
+  const hits = [];
+  for (const item of REGION_CODES) {
+    const ja = item.name.toLowerCase();
+    const code = item.code.toLowerCase();
+    if (ja === q || ja.startsWith(q) || code === q) {
+      hits.push(item);
+    }
+  }
+  return hits.slice(0, 3);
+}
+
 const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
 
 function formatStateLabel(countryCode, state) {
@@ -338,67 +370,199 @@ function isVisitedCityOrIslandMatch(place, visitedCities) {
   });
 }
 
-async function fetchExternalPlaces(query, signal) {
-  const key = query.trim().toLowerCase();
-  if (geocodeCache.has(key)) return geocodeCache.get(key);
+const EXCLUDED_EXTERNAL_TYPES = new Set([
+  'town',
+  'village',
+  'hamlet',
+  'suburb',
+  'quarter',
+  'neighbourhood',
+  'borough',
+  'county',
+  'municipality',
+  'district',
+  'postcode'
+]);
 
-  const url =
-    `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8` +
-    `&accept-language=ja,en&q=${encodeURIComponent(query)}`;
-  const res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
-  if (!res.ok) return [];
+const FINE_ADMIN_SUFFIX_RE = /(市|区|町|村|郡|支庁|振興局)$/;
 
-  const rows = await res.json();
-  const mapped = (Array.isArray(rows) ? rows : [])
-    .map((r) => {
-      const addr = r.address || {};
-      const placeType = r.addresstype || r.type || 'place';
-      const isCountry =
-        placeType === 'country' ||
-        (r.class === 'boundary' &&
-          r.type === 'administrative' &&
-          !addr.city &&
-          !addr.island &&
-          !addr.state);
-      const primary = isCountry
-        ? addr.country || String(r.display_name || '').split(',')[0]?.trim() || query
-        : addr.island ||
-          addr.archipelago ||
-          addr.city ||
-          addr.town ||
-          addr.state ||
-          String(r.display_name || '').split(',')[0]?.trim() ||
-          query;
-      const kind = isCountry
-        ? 'country'
-        : detectPlaceKind({
-            placeType,
-            addresstype: r.addresstype,
-            type: r.type,
-            label: `${primary} ${addr.island || ''} ${addr.archipelago || ''}`
-          });
-      const typeLabel = kind === 'island' ? '島' : '都市';
-      const countryCode = String(addr.country_code || '').toUpperCase();
-      const stateLabel = formatStateLabel(countryCode, addr.state);
-      const subParts = [addr.country, stateLabel, isCountry ? null : typeLabel, '未訪問'].filter(
-        Boolean
-      );
-      return {
-        isExternal: true,
-        category: isCountry ? 'country' : 'place',
-        label: primary,
-        subLabel: subParts.join(' · '),
-        placeType: kind,
+function isAllowedExternalCandidate(r, addr, placeType, isCountry) {
+  if (isCountry) return true;
+  if (placeType === 'island' || placeType === 'archipelago') return true;
+  if (EXCLUDED_EXTERNAL_TYPES.has(placeType)) return false;
+
+  const primary =
+    addr.island ||
+    addr.archipelago ||
+    addr.city ||
+    addr.state ||
+    String(r.display_name || '').split(',')[0]?.trim() ||
+    '';
+  if (!primary) return false;
+  if (FINE_ADMIN_SUFFIX_RE.test(primary)) return false;
+  return true;
+}
+
+function mapNominatimRow(r, fallbackQuery) {
+  const addr = r.address || {};
+  const placeType = String(r.addresstype || r.type || 'place').toLowerCase();
+  const isCountry =
+    placeType === 'country' ||
+    (r.class === 'boundary' &&
+      r.type === 'administrative' &&
+      !addr.city &&
+      !addr.town &&
+      !addr.village &&
+      !addr.island &&
+      !addr.state &&
+      !addr.county);
+
+  if (!isAllowedExternalCandidate(r, addr, placeType, isCountry)) return null;
+
+  const primary = isCountry
+    ? addr.country || String(r.display_name || '').split(',')[0]?.trim() || fallbackQuery
+    : addr.island ||
+      addr.archipelago ||
+      addr.city ||
+      addr.state ||
+      String(r.display_name || '').split(',')[0]?.trim() ||
+      fallbackQuery;
+
+  const kind = isCountry
+    ? 'country'
+    : detectPlaceKind({
+        placeType,
         addresstype: r.addresstype,
         type: r.type,
-        state: addr.state || '',
-        lat: Number(r.lat),
-        lng: Number(r.lon),
-        country_code: countryCode,
-        country_name: addr.country || ''
-      };
-    })
-    .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+        label: `${primary} ${addr.island || ''} ${addr.archipelago || ''}`
+      });
+
+  const typeLabel = kind === 'island' ? '島' : '都市';
+  const countryCode = String(addr.country_code || '').toUpperCase();
+  const stateLabel = formatStateLabel(countryCode, addr.state);
+  const subParts = [addr.country, stateLabel, isCountry ? null : typeLabel, '未訪問'].filter(
+    Boolean
+  );
+
+  return {
+    isExternal: true,
+    category: isCountry ? 'country' : 'place',
+    label: primary,
+    subLabel: subParts.join(' · '),
+    placeType: kind,
+    addresstype: r.addresstype,
+    type: r.type,
+    state: addr.state || '',
+    lat: Number(r.lat),
+    lng: Number(r.lon),
+    country_code: countryCode,
+    country_name: addr.country || ''
+  };
+}
+
+function mapOpenMeteoResult(item, fallbackQuery) {
+  const name = String(item?.name || '').trim();
+  if (!name) return null;
+
+  const lat = Number(item?.latitude);
+  const lng = Number(item?.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+
+  const code = String(item?.country_code || '').toUpperCase();
+  const countryName = String(item?.country || '').trim();
+  const admin1 = String(item?.admin1 || '').trim();
+  const fcode = String(item?.feature_code || '').toUpperCase();
+
+  const isCountry = fcode === 'PCLI' || fcode === 'PCL';
+  const isIsland =
+    fcode === 'ISL' ||
+    fcode === 'ISLS' ||
+    fcode === 'ATOL' ||
+    detectPlaceKind({
+      placeType: fcode === 'ISL' ? 'island' : '',
+      label: `${name} ${admin1}`
+    }) === 'island';
+
+  if (
+    !isCountry &&
+    !isIsland &&
+    fcode &&
+    !/^PPL(X|S|Q|W|C)?$/.test(fcode) &&
+    !fcode.startsWith('ADM1')
+  ) {
+    return null;
+  }
+
+  const kind = isCountry ? 'country' : isIsland ? 'island' : 'city';
+  const stateLabel = formatStateLabel(code, admin1);
+  const typeLabel = kind === 'island' ? '島' : '都市';
+  const subParts = [countryName, stateLabel, isCountry ? null : typeLabel, '未訪問'].filter(
+    Boolean
+  );
+
+  return {
+    isExternal: true,
+    category: isCountry ? 'country' : 'place',
+    label: name || fallbackQuery,
+    subLabel: subParts.join(' · '),
+    placeType: kind,
+    addresstype: isCountry ? 'country' : isIsland ? 'island' : 'city',
+    type: fcode || 'place',
+    state: admin1,
+    lat,
+    lng,
+    country_code: code,
+    country_name: countryName
+  };
+}
+
+async function fetchExternalPlaces(query, signal) {
+  const trimmed = query.trim();
+  const key = trimmed.toLowerCase();
+  if (geocodeCache.has(key)) return geocodeCache.get(key);
+
+  const regionHits = findMatchingRegionCodes(trimmed);
+  const queriesToTry = [trimmed];
+  for (const hit of regionHits) {
+    if (hit?.name && !queriesToTry.includes(hit.name)) {
+      queriesToTry.push(hit.name);
+    }
+  }
+
+  const mapped = [];
+
+  for (const q of queriesToTry.slice(0, 2)) {
+    const url =
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}` +
+      `&count=12&language=ja&format=json`;
+    const res = await fetch(url, { signal, headers: { Accept: 'application/json' } }).catch(
+      () => null
+    );
+    if (!res?.ok) continue;
+
+    const json = await res.json().catch(() => null);
+    const results = Array.isArray(json?.results) ? json.results : [];
+    for (const item of results) {
+      const converted = mapOpenMeteoResult(item, trimmed);
+      if (converted) mapped.push(converted);
+    }
+  }
+
+  if (!mapped.some((p) => p.category === 'country')) {
+    const nomUrl =
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8` +
+      `&accept-language=ja,en&q=${encodeURIComponent(trimmed)}`;
+    const nomRes = await fetch(nomUrl, { signal, headers: { Accept: 'application/json' } }).catch(
+      () => null
+    );
+    if (nomRes?.ok) {
+      const rows = await nomRes.json().catch(() => []);
+      for (const r of Array.isArray(rows) ? rows : []) {
+        const converted = mapNominatimRow(r, trimmed);
+        if (converted) mapped.push(converted);
+      }
+    }
+  }
 
   geocodeCache.set(key, mapped);
   return mapped;
