@@ -9,6 +9,8 @@ export const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHu
 
 const BLOCKED_PHOTO_HOSTS = new Set(['images.unsplash.com']);
 const MEMORY_CACHE_TTL_MS = 15000;
+const SESSION_CACHE_TTL_MS = 5 * 60 * 1000;
+const GAS_FETCH_TIMEOUT_MS = 5000;
 
 let sheetMemoryCache = {
   data: null,
@@ -17,6 +19,32 @@ let sheetMemoryCache = {
 
 export function clearTravelDataMemoryCache() {
   sheetMemoryCache = { data: null, fetchedAt: 0 };
+  try {
+    sessionStorage.removeItem(SHEET_CACHE_KEY);
+  } catch (_) {}
+}
+
+function readSessionCache() {
+  try {
+    const raw = sessionStorage.getItem(SHEET_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.data || !parsed?.fetchedAt) return null;
+    if (Date.now() - Number(parsed.fetchedAt) > SESSION_CACHE_TTL_MS) return null;
+    return sanitizeDatasetPayload(parsed.data);
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeSessionCache(data) {
+  try {
+    const payload = JSON.stringify({ data, fetchedAt: Date.now() });
+    // base64/dataURL が大きすぎて QuotaExceeded になるのを防ぐ
+    if (payload.length < 1_800_000) {
+      sessionStorage.setItem(SHEET_CACHE_KEY, payload);
+    }
+  } catch (_) {}
 }
 
 export function getCityDedupKey(city) {
@@ -336,19 +364,26 @@ export function mergeSavedData(baseData) {
   return sanitizeDatasetPayload(baseData);
 }
 
-export async function fetchSheetTravelData(apiUrl = GAS_API_URL) {
+export async function fetchSheetTravelData(apiUrl = GAS_API_URL, timeoutMs = GAS_FETCH_TIMEOUT_MS) {
   if (!apiUrl) return null;
-  const res = await fetch(buildCacheBustedUrl(apiUrl), { cache: 'no-store' });
-  if (!res.ok) throw new Error(`GAS fetch failed: ${res.status}`);
-  const payload = await res.json();
-  if (payload && payload.ok === false) {
-    throw new Error(payload.error || 'GAS returned ok:false');
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const res = await fetch(buildCacheBustedUrl(apiUrl), { cache: 'no-store', signal: ac.signal });
+    if (!res.ok) throw new Error(`GAS fetch failed: ${res.status}`);
+    const payload = await res.json();
+    if (payload && payload.ok === false) {
+      throw new Error(payload.error || 'GAS returned ok:false');
+    }
+    const normalized = normalizeSheetPayload(payload);
+    if (normalized.cities.length > 0 || normalized.countries.length > 0) {
+      sheetMemoryCache = { data: normalized, fetchedAt: Date.now() };
+      writeSessionCache(normalized);
+    }
+    return normalized;
+  } finally {
+    clearTimeout(timer);
   }
-  const normalized = normalizeSheetPayload(payload);
-  if (normalized.cities.length > 0 || normalized.countries.length > 0) {
-    sheetMemoryCache = { data: normalized, fetchedAt: Date.now() };
-  }
-  return normalized;
 }
 
 export async function refreshTravelDataInBackground(dataJsonUrl = 'data.json', onUpdate) {
@@ -387,6 +422,17 @@ export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
         void refreshTravelDataInBackground(dataJsonUrl, onBackgroundUpdate);
       }
       return sheetMemoryCache.data;
+    }
+
+    if (!shouldForceRefresh) {
+      const sessionCached = readSessionCache();
+      if (sessionCached && (sessionCached.cities.length > 0 || sessionCached.countries.length > 0)) {
+        sheetMemoryCache = { data: sessionCached, fetchedAt: now };
+        if (typeof onBackgroundUpdate === 'function') {
+          void refreshTravelDataInBackground(dataJsonUrl, onBackgroundUpdate);
+        }
+        return sessionCached;
+      }
     }
 
     try {

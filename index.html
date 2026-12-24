@@ -5,6 +5,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Voyage Globe - 旅行記録</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="preconnect" href="https://unpkg.com" crossorigin />
+  <link rel="preload" as="image" href="https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-blue-marble.jpg" crossorigin />
+  <link rel="prefetch" as="fetch" href="https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json" crossorigin />
   <link rel="stylesheet" href="css/base.css" />
   <link rel="stylesheet" href="css/index.css" />
 </head>
@@ -47,10 +51,10 @@
   <aside class="detail-panel" aria-label="旅の記録パネル">
     <div class="panel-content">
       <section class="country-section">
-        <span id="country-region-badge" class="badge">REGION</span>
+        <span id="country-region-badge" class="badge">EAST ASIA</span>
         <div class="location-header">
-          <h2 id="country-name">-</h2>
-          <p id="country-sub-en" class="sub-en"></p>
+          <h2 id="country-name">日本</h2>
+          <p id="country-sub-en" class="sub-en">Japan</p>
         </div>
 
         <p id="country-memo" class="summary-text"></p>
@@ -78,7 +82,7 @@
     </div>
   </div>
 
-  <script src="https://unpkg.com/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+  <script defer src="https://unpkg.com/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
   <script type="importmap">
     {
       "imports": {
@@ -97,7 +101,7 @@
     window.CSS2DRenderer = CSS2DRenderer;
     window.CSS2DObject = CSS2DObject;
 
-    await import('./js/main.js');
+    import('./js/main.js');
   </script>
 </body>
 

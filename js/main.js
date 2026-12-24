@@ -6,10 +6,57 @@ import { createPanel } from './side-panel-common.js';
 let travelData = { countries: [], cities: [] };
 let activeCityKey = null;
 let activeExternalCity = null;
-let activeCountryCode = null;
+let activeCountryCode = 'JP';
 let panelMode = 'country'; // 'country' | 'city' | 'external'
-let earthAssetsLoaded = false;
+let earthAssetsStarted = false;
 let visitedHighlightMode = false;
+
+function buildFallbackCountry(code = 'JP') {
+  const upper = String(code || 'JP').toUpperCase();
+  return {
+    country_code: upper,
+    country_name: upper === 'JP' ? '日本' : upper,
+    country_name_en: upper === 'JP' ? 'Japan' : '',
+    region: upper === 'JP' ? 'EAST ASIA' : 'WORLD',
+    memo: ''
+  };
+}
+
+function buildFallbackCity(code = 'JP', countryObj = null) {
+  const upper = String(code || 'JP').toUpperCase();
+  return {
+    city_id: '',
+    country_code: upper,
+    state: '',
+    city_name: upper === 'JP' ? '日本' : upper,
+    city_name_en: upper === 'JP' ? 'Japan' : '',
+    lat: upper === 'JP' ? 36.2048 : 0,
+    lng: upper === 'JP' ? 138.2529 : 0,
+    place_type: 'country',
+    visit_count: 0,
+    visit_dates: '',
+    companions: '',
+    highlights: '',
+    summary: countryObj?.memo || '',
+    photos: [],
+    spots: [],
+    visits: []
+  };
+}
+
+function buildDataWithCountryFallback(data, code = 'JP') {
+  const upper = String(code || 'JP').toUpperCase();
+  const baseCountries = Array.isArray(data?.countries) ? data.countries : [];
+  const hasCountry = baseCountries.some(
+    (c) => String(c?.country_code || '').toUpperCase() === upper
+  );
+  if (hasCountry) return data || { countries: [], cities: [] };
+  return {
+    ...(data || {}),
+    countries: [...baseCountries, buildFallbackCountry(upper)],
+    cities: Array.isArray(data?.cities) ? data.cities : []
+  };
+}
 
 const lightbox = initLightbox();
 const panel = createPanel({
@@ -23,13 +70,7 @@ const panel = createPanel({
     const country =
       (nextData?.countries || []).find(
         (c) => String(c.country_code || '').toUpperCase() === code
-      ) || {
-        country_code: code,
-        country_name: code === 'JP' ? '日本' : code,
-        country_name_en: code === 'JP' ? 'Japan' : '',
-        region: 'WORLD',
-        memo: ''
-      };
+      ) || buildFallbackCountry(code);
 
     activeCityKey = null;
     activeExternalCity = null;
@@ -55,29 +96,41 @@ const globe = createGlobe({
         ? (travelData.cities || []).find((c) => getCityDedupKey(c) === activeCityKey)
         : null) || activeExternalCity;
     const nextCountryCode = String(
-      prevCountryCode || activeCountryCode || currentCity?.country_code || ''
+      prevCountryCode || activeCountryCode || currentCity?.country_code || 'JP'
     ).toUpperCase();
 
-    if (nextCountryCode) {
-      activeCountryCode = nextCountryCode;
-      globe.setActiveCountry?.(nextCountryCode);
-    }
+    activeCountryCode = nextCountryCode;
+    globe.setActiveCountry?.(nextCountryCode);
     activeCityKey = null;
     activeExternalCity = null;
     panelMode = 'country';
 
-    const countryCity = activeCountryCode
-      ? (travelData.cities || []).find(
-          (c) => String(c.country_code || '').toUpperCase() === activeCountryCode
-        )
-      : null;
+    const countryCity = (travelData.cities || []).find(
+      (c) => String(c.country_code || '').toUpperCase() === nextCountryCode
+    );
+    const countryMeta =
+      (travelData.countries || []).find(
+        (c) => String(c.country_code || '').toUpperCase() === nextCountryCode
+      ) || buildFallbackCountry(nextCountryCode);
     const initialCity =
       countryCity ||
-      (travelData.cities || []).find((c) => c.country_code === 'JP') ||
-      travelData.cities?.[0];
-    if (initialCity) panel.render(travelData, initialCity, { highlightCity: false, mode: 'country' });
+      (travelData.cities || []).find((c) => String(c.country_code || '').toUpperCase() === 'JP') ||
+      travelData.cities?.[0] ||
+      buildFallbackCity(nextCountryCode, countryMeta);
+
+    const dataForPanel = buildDataWithCountryFallback(travelData, nextCountryCode);
+    panel.render(dataForPanel, initialCity, { highlightCity: false, mode: 'country' });
   }
 });
+
+// 初回ロード待ちでもパネルを即「日本」表示にし、地球儀アセットも即バックグラウンド取得
+panel.render(buildDataWithCountryFallback(travelData, 'JP'), buildFallbackCity('JP'), {
+  highlightCity: false,
+  mode: 'country'
+});
+globe.setActiveCountry?.('JP');
+earthAssetsStarted = true;
+void globe.loadEarthAssets?.(travelData);
 
 function updateVisitedCountryBadge(data) {
   const codes = new Set([
@@ -100,31 +153,36 @@ function selectCity(city, shouldFocus = true, highlightCity = true) {
   globe.clearSearchPin?.();
   activeExternalCity = null;
   activeCityKey = city ? getCityDedupKey(city) : null;
-  activeCountryCode = city?.country_code ? String(city.country_code).toUpperCase() : null;
+  activeCountryCode = city?.country_code ? String(city.country_code).toUpperCase() : 'JP';
   globe.setActiveCountry?.(activeCountryCode);
   panelMode = highlightCity ? 'city' : 'country';
   if (shouldFocus) globe.focusCity(city);
-  panel.render(travelData, city, { highlightCity, mode: panelMode });
+  panel.render(buildDataWithCountryFallback(travelData, activeCountryCode), city, {
+    highlightCity,
+    mode: panelMode
+  });
 }
 
 function selectCountry(country) {
   globe.clearSearchPin?.();
   activeExternalCity = null;
-  activeCountryCode = country?.country_code ? String(country.country_code).toUpperCase() : null;
-  globe.setActiveCountry?.(activeCountryCode);
+  const code = country?.country_code ? String(country.country_code).toUpperCase() : 'JP';
+  activeCountryCode = code;
+  globe.setActiveCountry?.(code);
   const citiesInCountry = (travelData.cities || []).filter(
-    (city) => String(city.country_code || '').toUpperCase() === activeCountryCode
+    (city) => String(city.country_code || '').toUpperCase() === code
   );
-  const representativeCity = citiesInCountry[0];
+  const representativeCity = citiesInCountry[0] || buildFallbackCity(code, country);
   panelMode = 'country';
 
   if (typeof globe.focusCountry === 'function') {
     globe.focusCountry(country);
   }
-  if (representativeCity) {
-    activeCityKey = getCityDedupKey(representativeCity);
-    panel.render(travelData, representativeCity, { highlightCity: false, mode: 'country' });
-  }
+  activeCityKey = representativeCity.city_id ? getCityDedupKey(representativeCity) : null;
+  panel.render(buildDataWithCountryFallback(travelData, code), representativeCity, {
+    highlightCity: false,
+    mode: 'country'
+  });
 }
 
 const searchInput = document.getElementById('search-input');
@@ -547,9 +605,9 @@ function clearReturnQueryParams() {
 }
 
 function applyTravelData(nextData, { isBackground = false } = {}) {
-  travelData = nextData;
+  travelData = nextData || { countries: [], cities: [] };
   updateVisitedCountryBadge(travelData);
-  globe.renderPins(travelData.cities, travelData.countries);
+  globe.renderPins(travelData.cities || [], travelData.countries || []);
 
   if (panelMode === 'external' && activeExternalCity) {
     const extKey = getCityDedupKey(activeExternalCity);
@@ -563,19 +621,25 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
         : null;
       globe.setActiveCountry?.(activeCountryCode);
       panelMode = 'city';
-      panel.render(travelData, nowVisited, { highlightCity: true, mode: 'city' });
+      panel.render(buildDataWithCountryFallback(travelData, activeCountryCode || 'JP'), nowVisited, {
+        highlightCity: true,
+        mode: 'city'
+      });
     } else if (!isBackground) {
       globe.setSearchPin?.({
         lat: activeExternalCity.lat,
         lng: activeExternalCity.lng,
         label: activeExternalCity.city_name
       });
-      panel.render(travelData, activeExternalCity, { highlightCity: true, mode: 'city' });
+      panel.render(buildDataWithCountryFallback(travelData, 'JP'), activeExternalCity, {
+        highlightCity: true,
+        mode: 'city'
+      });
     }
 
-    if (!isBackground && !earthAssetsLoaded) {
-      earthAssetsLoaded = true;
-      return globe.loadEarthAssets(travelData);
+    if (!earthAssetsStarted) {
+      earthAssetsStarted = true;
+      void globe.loadEarthAssets?.(travelData);
     }
     return;
   }
@@ -583,38 +647,35 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
   const matchedCity = activeCityKey
     ? (travelData.cities || []).find((c) => getCityDedupKey(c) === activeCityKey)
     : null;
+  const preferredCode = activeCountryCode || 'JP';
   const initialCity =
     matchedCity ||
-    (activeCountryCode
-      ? (travelData.cities || []).find(
-          (c) => String(c.country_code || '').toUpperCase() === activeCountryCode
-        )
-      : null) ||
-    (travelData.cities || []).find((c) => c.country_code === 'JP') ||
-    travelData.cities?.[0];
+    (travelData.cities || []).find(
+      (c) => String(c.country_code || '').toUpperCase() === preferredCode
+    ) ||
+    (travelData.cities || []).find((c) => String(c.country_code || '').toUpperCase() === 'JP') ||
+    travelData.cities?.[0] ||
+    buildFallbackCity(preferredCode);
 
-  if (initialCity) {
-    activeCountryCode = initialCity.country_code
-      ? String(initialCity.country_code).toUpperCase()
-      : activeCountryCode;
-    globe.setActiveCountry?.(activeCountryCode);
-    const shouldHighlight = panelMode === 'city' && Boolean(matchedCity);
-    panel.render(travelData, initialCity, {
-      highlightCity: shouldHighlight,
-      mode: shouldHighlight ? 'city' : 'country'
-    });
-  }
+  const nextCountryCode = String(initialCity?.country_code || preferredCode || 'JP').toUpperCase();
+  activeCountryCode = nextCountryCode;
+  globe.setActiveCountry?.(nextCountryCode);
+  const shouldHighlight = panelMode === 'city' && Boolean(matchedCity);
+  panel.render(buildDataWithCountryFallback(travelData, nextCountryCode), initialCity, {
+    highlightCity: shouldHighlight,
+    mode: shouldHighlight ? 'city' : 'country'
+  });
 
-  if (!isBackground && !earthAssetsLoaded) {
-    earthAssetsLoaded = true;
-    return globe.loadEarthAssets(travelData);
+  if (!earthAssetsStarted) {
+    earthAssetsStarted = true;
+    void globe.loadEarthAssets?.(travelData);
   }
 }
 
 async function init() {
   const initialData = await loadTravelData('data.json', {
     onBackgroundUpdate: (latestData) => {
-      void applyTravelData(latestData, { isBackground: true });
+      applyTravelData(latestData, { isBackground: true });
     }
   });
 
@@ -624,16 +685,19 @@ async function init() {
     activeCityKey = getCityDedupKey(queryCity);
     activeCountryCode = queryCity.country_code
       ? String(queryCity.country_code).toUpperCase()
-      : null;
+      : 'JP';
     panelMode = 'city';
   }
 
-  await applyTravelData(initialData, { isBackground: false });
+  applyTravelData(initialData, { isBackground: false });
 
   if (queryCity) {
     globe.setActiveCountry?.(activeCountryCode);
     globe.focusCity(queryCity);
-    panel.render(initialData, queryCity, { highlightCity: true, mode: 'city' });
+    panel.render(buildDataWithCountryFallback(initialData, activeCountryCode), queryCity, {
+      highlightCity: true,
+      mode: 'city'
+    });
     clearReturnQueryParams();
   }
 }
