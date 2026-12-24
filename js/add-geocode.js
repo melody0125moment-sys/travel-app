@@ -11,6 +11,103 @@ export { REGION_BY_COUNTRY, classifyPlaceType, resolvePlaceType } from './add-pl
 
 const hasCjk = (s) => /[\u3000-\u9fff]/.test(String(s || ''));
 
+const normalizeDiacritics = (s) =>
+  String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ō/g, 'o')
+    .replace(/Ō/g, 'O')
+    .trim();
+
+const STREET_OR_BLOCK_RE =
+  /(通り|線|通路|自由通路|地下街|構内|バイパス|IC|ランプ|番地|号|丁目|\b\d{2,}\b)/i;
+
+const FACILITY_RE =
+  /(駐車場|parking|parkinglot|university|campus|race course|競馬場|station|駅|airport|空港|hospital|病院|school|大学|subway|line|animation|co\.\s*ltd|株式会社|institute|college|館|ビル|センター)/i;
+
+const NOISE_CLASSES = new Set([
+  'highway',
+  'railway',
+  'building',
+  'amenity',
+  'shop',
+  'tourism',
+  'leisure',
+  'office',
+  'craft'
+]);
+
+const NOISE_TYPES = new Set([
+  'road',
+  'residential',
+  'tertiary',
+  'secondary',
+  'primary',
+  'house',
+  'footway',
+  'path',
+  'cycleway',
+  'platform',
+  'station',
+  'suburb',
+  'quarter',
+  'neighbourhood'
+]);
+
+const REGION_LEVEL_TYPES = new Set(['state', 'province', 'region']);
+const CITY_LEVEL_TYPES = new Set(['city', 'town', 'village', 'municipality', 'island']);
+
+const EN_TO_JA_PLACE = {
+  'kyoto prefecture': '京都府',
+  'kyoto': '京都市',
+  'tokyo': '東京都',
+  'osaka prefecture': '大阪府',
+  'osaka': '大阪市',
+  'hokkaido': '北海道',
+  'okinawa prefecture': '沖縄県',
+  'new york': 'ニューヨーク',
+  'bangkok': 'バンコク',
+  'cairns': 'ケアンズ',
+  'queensland': 'クイーンズランド州'
+};
+
+const getCandidateTier = (item) => {
+  const type = String(item?.type || item?.addresstype || '').toLowerCase();
+  const cls = String(item?.class || item?.category || '').toLowerCase();
+  const addr = item?.address || {};
+
+  if (REGION_LEVEL_TYPES.has(type)) return 'region';
+  if (CITY_LEVEL_TYPES.has(type)) return 'city';
+  if (cls === 'boundary' && (addr.state || addr.province || addr.region)) return 'region';
+  if (cls === 'place' && (addr.city || addr.town || addr.village || addr.island)) return 'city';
+  return 'other';
+};
+
+const isFacilityCandidate = (item) => {
+  const text = [
+    item?.name || '',
+    item?.display_name || '',
+    item?.namedetails?.['name:ja'] || '',
+    item?.namedetails?.['name:en'] || ''
+  ].join(' ');
+  return FACILITY_RE.test(text) || isFacilityLikeName(item?.name || '');
+};
+
+const isFineGrainNoise = (item) => {
+  const type = String(item?.type || item?.addresstype || '').toLowerCase();
+  const cls = String(item?.class || item?.category || '').toLowerCase();
+  const tier = getCandidateTier(item);
+
+  if (isFacilityCandidate(item)) return true;
+  if (tier === 'region' || tier === 'city') return false;
+  if (NOISE_CLASSES.has(cls) || NOISE_TYPES.has(type)) return true;
+
+  const name = String(item?.name || '');
+  if (STREET_OR_BLOCK_RE.test(name)) return true;
+
+  return false;
+};
+
 const getIntlRegionName = (cc, locales) => {
   const code = String(cc || '').trim().toUpperCase();
   if (!code || typeof Intl === 'undefined' || typeof Intl.DisplayNames !== 'function') return '';
@@ -23,22 +120,149 @@ const getIntlRegionName = (cc, locales) => {
   }
 };
 
+export function formatCandidateLabel(item, preferJa = true) {
+  const addr = item?.address || {};
+  const nd = item?.namedetails || {};
+  const cc = String(addr.country_code || '').toUpperCase();
+  const tier = getCandidateTier(item);
+
+  const rawName = String(item?.name || '').trim();
+  const normRaw = normalizeDiacritics(rawName).toLowerCase();
+  const nameJa =
+    nd['name:ja']?.trim() ||
+    (hasCjk(rawName) ? rawName : '') ||
+    (hasCjk(addr.state) ? String(addr.state).trim() : '') ||
+    (preferJa ? EN_TO_JA_PLACE[normRaw] || '' : '');
+
+  const nameEn = normalizeDiacritics(
+    nd['name:en']?.trim() || rawName || String(item?.display_name || '').split(',')[0] || ''
+  );
+
+  const countryJa = getIntlRegionName(cc, ['ja']) || COUNTRY_NAME_JA[cc] || addr.country || '';
+  const countryEn = getIntlRegionName(cc, ['en']) || COUNTRY_NAME_EN[cc] || addr.country || '';
+  const normState = normalizeDiacritics(addr.state || '').toLowerCase();
+  const stateJa =
+    (hasCjk(addr.state) ? String(addr.state).trim() : '') ||
+    (preferJa ? EN_TO_JA_PLACE[normState] || '' : '');
+  const stateEn = normalizeDiacritics(addr.state || '');
+
+  const primary = preferJa ? nameJa || nameEn : nameEn || nameJa;
+  const parts = [primary];
+
+  if (tier === 'city') {
+    const parent = preferJa ? stateJa || stateEn : stateEn || stateJa;
+    if (parent && parent !== primary) parts.push(parent);
+  }
+  const country = preferJa ? countryJa || countryEn : countryEn || countryJa;
+  if (country && !parts.includes(country)) parts.push(country);
+
+  return parts.filter(Boolean).join(', ');
+}
+
+const rankAndDedupeCandidates = (list, preferJa = true) => {
+  if (!Array.isArray(list) || !list.length) return [];
+
+  const scored = list.map((item) => {
+    const cls = String(item?.class || item?.category || '').toLowerCase();
+    const addr = item?.address || {};
+    const tier = getCandidateTier(item);
+    const isNoise = isFineGrainNoise(item);
+    const isFacility = isFacilityCandidate(item);
+    const labelPreview = formatCandidateLabel(item, preferJa);
+    const hasJa = hasCjk(labelPreview) || hasCjk(item?.namedetails?.['name:ja']) || hasCjk(item?.name);
+
+    let score = 0;
+    if (tier === 'region') score += 90;
+    else if (tier === 'city') score += 60;
+    else score += 25;
+
+    if (preferJa && hasJa) score += 35;
+    if (cls === 'boundary' || cls === 'place') score += 20;
+    if (tier === 'region' && (addr.state || addr.province || addr.region)) score += 15;
+    if (Number.isFinite(Number(item?.importance))) score += Number(item.importance) * 15;
+    if (isFacility) score -= 250;
+    if (isNoise) score -= 200;
+
+    return { item, score, tier, isNoise, isFacility, hasJa };
+  });
+
+  const nonFacility = scored.filter((x) => !x.isFacility && !x.isNoise);
+  const broadNonFacility = nonFacility.filter((x) => x.tier === 'region' || x.tier === 'city');
+  const pool = broadNonFacility.length
+    ? broadNonFacility
+    : nonFacility.length
+      ? nonFacility
+      : scored;
+
+  pool.sort((a, b) => b.score - a.score);
+
+  const seen = new Set();
+  const out = [];
+  for (const { item, tier } of pool) {
+    const addr = item?.address || {};
+    const cc = String(addr.country_code || '').toUpperCase();
+    const label = formatCandidateLabel(item, preferJa);
+    const displayHead = normalizeDiacritics(
+      label || item?.namedetails?.['name:en'] || item?.name || ''
+    ).toLowerCase();
+    const key = `${cc}|${tier}|${displayHead}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    out.push({ ...item, display_name: label });
+    if (out.length >= 6) break;
+  }
+
+  const tierOrder = { region: 0, city: 1, other: 2 };
+  out.sort((a, b) => {
+    const ta = tierOrder[getCandidateTier(a)] ?? 9;
+    const tb = tierOrder[getCandidateTier(b)] ?? 9;
+    if (ta !== tb) return ta - tb;
+    if (preferJa) {
+      const jaA = hasCjk(a?.display_name) ? 0 : 1;
+      const jaB = hasCjk(b?.display_name) ? 0 : 1;
+      if (jaA !== jaB) return jaA - jaB;
+    }
+    return (Number(b?.importance) || 0) - (Number(a?.importance) || 0);
+  });
+
+  return out;
+};
+
+const hasBroadCandidate = (list, preferJa = true) =>
+  rankAndDedupeCandidates(list, preferJa).some((it) => {
+    const t = getCandidateTier(it);
+    return t === 'region' || t === 'city';
+  });
+
 const pickName = (item, addr, langs) => {
   const nd = item?.namedetails || {};
   for (const l of langs) if (nd[`name:${l}`]?.trim()) return nd[`name:${l}`].trim();
-  return item?.name || addr?.island || addr?.city || addr?.town || addr?.village || (item?.display_name || '').split(',')[0].trim();
+  return (
+    item?.name ||
+    addr?.island ||
+    addr?.city ||
+    addr?.town ||
+    addr?.village ||
+    addr?.state ||
+    (item?.display_name || '').split(',')[0].trim()
+  );
 };
 
 const fetchRev = async (lat, lng, lang) => {
   try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&namedetails=1&accept-language=${lang}&lat=${lat}&lon=${lng}`);
+    const r = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&namedetails=1&accept-language=${lang}&lat=${lat}&lon=${lng}`
+    );
     return r.ok ? await r.json() : null;
-  } catch (_) { return null; }
+  } catch (_) {
+    return null;
+  }
 };
 
 const searchCache = new Map();
 
-async function fetchWithTimeout(url, timeoutMs = 4500) {
+async function fetchWithTimeout(url, timeoutMs = 5000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -48,65 +272,112 @@ async function fetchWithTimeout(url, timeoutMs = 4500) {
   }
 }
 
+async function fetchNominatimSearch(query, lang, featureType = '') {
+  const ftParam = featureType ? `&featuretype=${encodeURIComponent(featureType)}` : '';
+  const url =
+    `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1` +
+    `&accept-language=${lang}&limit=12${ftParam}&q=${encodeURIComponent(query)}`;
+  const r = await fetchWithTimeout(url, 5000);
+  if (!r.ok) return [];
+  const list = await r.json();
+  return Array.isArray(list) ? list : [];
+}
+
+async function fetchPhotonMapped(query) {
+  const preferJa = hasCjk(query);
+  for (const lang of preferJa ? ['ja', 'en'] : ['en']) {
+    try {
+      const r = await fetchWithTimeout(
+        `https://photon.komoot.io/api/?lang=${lang}&limit=15&q=${encodeURIComponent(query)}`,
+        9000
+      );
+      if (!r.ok) continue;
+      const d = await r.json();
+      const features = d.features || [];
+      if (!features.length) continue;
+      return features.map((f) => {
+        const p = f.properties || {};
+        const [lon, lat] = f.geometry?.coordinates || [];
+        const osmVal = String(p.osm_value || '').toLowerCase();
+        const mappedType =
+          osmVal === 'state' || osmVal === 'province' || osmVal === 'region'
+            ? osmVal
+            : osmVal === 'island' || osmVal === 'city' || osmVal === 'town' || osmVal === 'village'
+              ? osmVal
+              : p.state
+                ? 'city'
+                : osmVal;
+        const name = p.name || '';
+        return {
+          lat,
+          lon,
+          name,
+          class: p.osm_key || 'place',
+          type: mappedType,
+          display_name: [name, p.state, p.country].filter(Boolean).join(', '),
+          namedetails: {
+            ...(hasCjk(name) ? { 'name:ja': name } : {}),
+            'name:en': name
+          },
+          address: {
+            country: p.country || '',
+            country_code: p.countrycode || '',
+            state: p.state || '',
+            island: osmVal === 'island' ? name : ''
+          }
+        };
+      });
+    } catch (_) {}
+  }
+  return [];
+}
+
 export async function searchPlaces(rawQuery) {
   const q = rawQuery.trim();
   if (!q) return [];
-  const cacheKey = q.toLowerCase();
+  const preferJa = hasCjk(q);
+  const cacheKey = `${preferJa ? 'ja' : 'en'}|${normalizeDiacritics(q).toLowerCase()}`;
   if (searchCache.has(cacheKey)) return searchCache.get(cacheKey);
 
   const queries = [q];
-  if (/(諸島|列島)$/.test(q)) queries.push(`${q.replace(/(諸島|列島)$/, '')}島`, q.replace(/(諸島|列島)$/, ''));
+  if (/(諸島|列島)$/.test(q)) {
+    queries.push(`${q.replace(/(諸島|列島)$/, '')}島`, q.replace(/(諸島|列島)$/, ''));
+  }
   if (/島$/.test(q) && q.length > 1) queries.push(q.replace(/島$/, ''));
 
-  for (const query of [...new Set(queries)]) {
-    for (const lang of ['ja,en', 'en']) {
-      try {
-        const r = await fetchWithTimeout(
-          `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1&accept-language=${lang}&limit=6&q=${encodeURIComponent(query)}`,
-          4500
-        );
-        if (r.ok) {
-          const list = await r.json();
-          if (Array.isArray(list) && list.length) {
-            searchCache.set(cacheKey, list);
-            return list;
-          }
-        }
-      } catch (_) {}
-    }
+  const collected = [];
+
+  // まずは通常検索を1回だけ叩いてレート制限を避ける
+  for (const query of [...new Set(queries)].slice(0, 2)) {
+    try {
+      const list = await fetchNominatimSearch(query, preferJa ? 'ja,en' : 'en,ja,en', '');
+      if (list.length) collected.push(...list);
+    } catch (_) {}
+    if (hasBroadCandidate(collected, preferJa)) break;
   }
 
-  try {
-    const r = await fetchWithTimeout(
-      `https://photon.komoot.io/api/?lang=en&limit=6&q=${encodeURIComponent(q)}`,
-      9000
-    );
-    if (!r.ok) return [];
-    const d = await r.json();
-    const mapped = (d.features || []).map((f) => {
-      const p = f.properties || {};
-      const [lon, lat] = f.geometry?.coordinates || [];
-      return {
-        lat,
-        lon,
-        name: p.name || '',
-        class: p.osm_key || '',
-        type: p.osm_value || '',
-        display_name: [p.name, p.state, p.country].filter(Boolean).join(', '),
-        namedetails: { 'name:en': p.name || '' },
-        address: {
-          country: p.country || '',
-          country_code: p.countrycode || '',
-          state: p.state || '',
-          island: p.osm_value === 'island' ? p.name : ''
-        }
-      };
-    });
-    searchCache.set(cacheKey, mapped);
-    return mapped;
-  } catch (_) {
-    return [];
+  // 広域候補が足りないときだけ state 検索と Photon を最小限で合成
+  if (!hasBroadCandidate(collected, preferJa)) {
+    try {
+      const stateList = await fetchNominatimSearch(q, preferJa ? 'ja,en' : 'en', 'state');
+      if (stateList.length) collected.push(...stateList);
+    } catch (_) {}
   }
+
+  if (!hasBroadCandidate(collected, preferJa)) {
+    try {
+      const photonMapped = await fetchPhotonMapped(q);
+      if (photonMapped.length) collected.push(...photonMapped);
+    } catch (_) {}
+  }
+
+  const ranked = rankAndDedupeCandidates(collected, preferJa);
+  if (ranked.length) {
+    searchCache.set(cacheKey, ranked);
+    return ranked;
+  }
+
+  return [];
 }
 
 export async function applyCandidateToForm(form, item) {
@@ -115,7 +386,12 @@ export async function applyCandidateToForm(form, item) {
   const placeType = classifyPlaceType(item);
   const rawQuery = String(document.getElementById('geocode_query')?.value || '').trim();
   const nameJa = pickName(item, addr, ['ja']) || item.name || rawQuery;
-  const nameEn = pickName(item, addr, ['en']) || (/^[a-zA-Z0-9\s.'-]+$/.test(rawQuery) ? rawQuery : '') || item.name || nameJa;
+  const rawNameEn =
+    pickName(item, addr, ['en']) ||
+    (/^[a-zA-Z0-9\s.'-]+$/.test(rawQuery) ? rawQuery : '') ||
+    item.name ||
+    nameJa;
+  const nameEn = normalizeDiacritics(rawNameEn);
   const latNum = Number(item.lat);
   const lngNum = Number(item.lon);
 
@@ -125,9 +401,10 @@ export async function applyCandidateToForm(form, item) {
   document.getElementById('lat').value = Number.isFinite(latNum) ? latNum.toFixed(6) : '';
   document.getElementById('lng').value = Number.isFinite(lngNum) ? lngNum.toFixed(6) : '';
 
-  const [revJa, revEn] = Number.isFinite(latNum) && Number.isFinite(lngNum)
-    ? await Promise.all([fetchRev(latNum, lngNum, 'ja'), fetchRev(latNum, lngNum, 'en')])
-    : [null, null];
+  const [revJa, revEn] =
+    Number.isFinite(latNum) && Number.isFinite(lngNum)
+      ? await Promise.all([fetchRev(latNum, lngNum, 'ja'), fetchRev(latNum, lngNum, 'en')])
+      : [null, null];
 
   const jaAddr = revJa?.address || {};
   const enAddr = revEn?.address || {};
@@ -139,16 +416,16 @@ export async function applyCandidateToForm(form, item) {
     COUNTRY_NAME_JA[cc] ||
     cc;
 
-  const stateEn = String(enAddr.state || enAddr.region || revEn?.namedetails?.['name:en'] || '').trim();
+  const stateEn = normalizeDiacritics(
+    String(enAddr.state || enAddr.region || revEn?.namedetails?.['name:en'] || '').trim()
+  );
   const rawStateJa = String(jaAddr.state || jaAddr.region || addr.state || '').trim();
   const stateJa = hasCjk(rawStateJa) ? rawStateJa : '';
 
   document.getElementById('country_name').value = countryJa;
-  document.getElementById('country_name_en').value =
-    enAddr.country ||
-    getIntlRegionName(cc, ['en']) ||
-    COUNTRY_NAME_EN[cc] ||
-    '';
+  document.getElementById('country_name_en').value = normalizeDiacritics(
+    enAddr.country || getIntlRegionName(cc, ['en']) || COUNTRY_NAME_EN[cc] || ''
+  );
   document.getElementById('city_name').value = nameJa;
   document.getElementById('city_name_en').value = nameEn;
   document.getElementById('state').value = stateJa;
@@ -158,21 +435,24 @@ export async function applyCandidateToForm(form, item) {
   const ptEl = document.getElementById('place_type');
   if (ptEl && ptEl.value === 'auto' && (placeType === 'island' || placeType === 'city')) ptEl.value = placeType;
 
-  const fallbackCityEn =
+  const fallbackCityEn = normalizeDiacritics(
     nameEn ||
-    revEn?.namedetails?.['name:en'] ||
-    enAddr.city ||
-    enAddr.town ||
-    enAddr.village ||
-    enAddr.state ||
-    String(revEn?.display_name || '').split(',')[0].trim() ||
-    nameJa;
+      revEn?.namedetails?.['name:en'] ||
+      enAddr.city ||
+      enAddr.town ||
+      enAddr.village ||
+      enAddr.state ||
+      String(revEn?.display_name || '').split(',')[0].trim() ||
+      nameJa
+  );
 
   const curEn = String(document.getElementById('city_name_en')?.value || '').trim();
   if (!curEn || isFacilityLikeName(curEn) || isSeaOrWaterName(curEn)) {
-    const revCityEn = placeType === 'island' ? enAddr.island : (enAddr.city || enAddr.town || enAddr.village);
-    document.getElementById('city_name_en').value =
-      isFacilityLikeName(revCityEn) ? fallbackCityEn : (revCityEn || fallbackCityEn);
+    const revCityEn =
+      placeType === 'island' ? enAddr.island : enAddr.city || enAddr.town || enAddr.village;
+    document.getElementById('city_name_en').value = isFacilityLikeName(revCityEn)
+      ? fallbackCityEn
+      : normalizeDiacritics(revCityEn || fallbackCityEn);
   }
 }
 
@@ -181,7 +461,16 @@ export function initQueryPrefill(form, geocodeInput) {
   const params = new URLSearchParams(window.location.search);
   if (!params.toString()) return;
 
-  for (const id of ['country_code', 'region', 'country_name', 'country_name_en', 'city_name', 'city_name_en', 'state', 'state_en']) {
+  for (const id of [
+    'country_code',
+    'region',
+    'country_name',
+    'country_name_en',
+    'city_name',
+    'city_name_en',
+    'state',
+    'state_en'
+  ]) {
     const v = params.get(id);
     const el = document.getElementById(id);
     if (el && v !== null && v !== '') el.value = v;
@@ -193,7 +482,7 @@ export function initQueryPrefill(form, geocodeInput) {
   }
 
   const cityName = (params.get('city_name') || '').trim();
-  const cityNameEn = (params.get('city_name_en') || '').trim();
+  const cityNameEn = normalizeDiacritics((params.get('city_name_en') || '').trim());
   if (geocodeInput && !geocodeInput.value && (cityName || cityNameEn)) geocodeInput.value = cityName || cityNameEn;
 
   const cc = (params.get('country_code') || '').trim().toUpperCase();
@@ -214,6 +503,7 @@ export function initQueryPrefill(form, geocodeInput) {
 
   const enCityEl = document.getElementById('city_name_en');
   if (enCityEl && hasCjk(enCityEl.value)) enCityEl.value = '';
+  if (enCityEl && enCityEl.value) enCityEl.value = normalizeDiacritics(enCityEl.value);
 
   const regionEl = document.getElementById('region');
   if (regionEl && (!params.get('region') || !regionEl.value) && REGION_BY_COUNTRY[cc]) {
@@ -228,7 +518,7 @@ export function initQueryPrefill(form, geocodeInput) {
   }
   const stateParam = (params.get('state') || '').trim();
   if (stateParam) form.dataset.state = stateParam;
-  const stateEnParam = (params.get('state_en') || '').trim();
+  const stateEnParam = normalizeDiacritics((params.get('state_en') || '').trim());
   if (stateEnParam) form.dataset.stateEn = stateEnParam;
 
   const latNum = Number(params.get('lat'));
@@ -257,15 +547,15 @@ export function initQueryPrefill(form, geocodeInput) {
         const revCityEn =
           placeType === 'island'
             ? enAddr.island
-            : (enAddr.city || enAddr.town || enAddr.village);
+            : enAddr.city || enAddr.town || enAddr.village;
         const fallbackCityEn = revEn?.namedetails?.['name:en'] || cityNameEn || (cityName === 'ローマ' ? 'Rome' : '');
         if (revCityEn && !isFacilityLikeName(revCityEn) && !isSeaOrWaterName(revCityEn)) {
-          enCityEl.value = revCityEn;
+          enCityEl.value = normalizeDiacritics(revCityEn);
         } else if (fallbackCityEn) {
-          enCityEl.value = fallbackCityEn;
+          enCityEl.value = normalizeDiacritics(fallbackCityEn);
         }
       }
-      const revStateEn = String(enAddr.state || enAddr.region || '').trim();
+      const revStateEn = normalizeDiacritics(String(enAddr.state || enAddr.region || '').trim());
       if (stateEnEl && !stateEnEl.value && revStateEn) {
         stateEnEl.value = revStateEn;
         form.dataset.stateEn = revStateEn;
