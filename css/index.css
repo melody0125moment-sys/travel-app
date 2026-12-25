@@ -588,3 +588,10 @@ body.globe-page {
     font-size: 15px;
   }
 }
+
+@media (max-width: 768px) {
+  .globe-page .search-box input,
+  .search-box input {
+    font-size: 16px;
+  }
+}
