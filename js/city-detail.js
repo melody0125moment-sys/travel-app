@@ -418,6 +418,70 @@ function buildVisitEditUrl(city, visit, originalIndex) {
   return `add.html?${nextParams.toString()}`;
 }
 
+function buildAddPlaceUrl(city, country) {
+  const nextParams = new URLSearchParams();
+  nextParams.set('mode', 'add_visit');
+  if (city?.city_id) nextParams.set('id', String(city.city_id));
+  const cityKey = getCityDedupKey(city);
+  if (cityKey) nextParams.set('key', cityKey);
+
+  const countryCode = String(city?.country_code || country?.country_code || '').trim();
+  if (countryCode) nextParams.set('country_code', countryCode);
+
+  const countryName = String(country?.country_name || city?.country_name || '').trim();
+  if (countryName) nextParams.set('country_name', countryName);
+
+  const countryNameEn = String(country?.country_name_en || city?.country_name_en || '').trim();
+  if (countryNameEn) nextParams.set('country_name_en', countryNameEn);
+
+  const region = String(country?.region || city?.region || '').trim();
+  if (region) nextParams.set('region', region);
+
+  const cityName = String(city?.city_name || '').trim();
+  if (cityName) nextParams.set('city_name', cityName);
+
+  const cityNameEn = String(city?.city_name_en || '').trim();
+  if (cityNameEn) nextParams.set('city_name_en', cityNameEn);
+
+  if (city?.lat != null && city?.lat !== '') nextParams.set('lat', String(city.lat));
+  if (city?.lng != null && city?.lng !== '') nextParams.set('lng', String(city.lng));
+
+  return `add.html?${nextParams.toString()}`;
+}
+
+function syncCityHeaderActions(city, country = null) {
+  if (!city) return;
+
+  document.getElementById('btn-back-to-log')?.remove();
+
+  const titleEl = document.getElementById('city-name');
+  if (!titleEl || !titleEl.parentNode) return;
+
+  let row = titleEl.closest('.city-title-row');
+  if (!row) {
+    row = document.createElement('div');
+    row.className = 'city-title-row';
+    row.style.display = 'inline-flex';
+    row.style.alignItems = 'center';
+    row.style.flexWrap = 'wrap';
+    row.style.gap = '10px';
+    titleEl.parentNode.insertBefore(row, titleEl);
+    row.appendChild(titleEl);
+  }
+
+  let addBtn = document.getElementById('btn-add-city-record');
+  if (!addBtn) {
+    addBtn = document.createElement('a');
+    addBtn.id = 'btn-add-city-record';
+    addBtn.className = 'btn-icon-action';
+    addBtn.style.padding = '4px 11px';
+    addBtn.style.fontSize = '12px';
+    addBtn.innerHTML = '<i class="fa-solid fa-plus" aria-hidden="true"></i><span>記録を追加</span>';
+    row.appendChild(addBtn);
+  }
+  addBtn.href = buildAddPlaceUrl(city, country);
+}
+
 function setTimelineSyncStatus(text, state = 'loading') {
   activeSyncStatus = text ? { text, state } : null;
 
@@ -993,15 +1057,17 @@ function renderCityData(travelData, { preserveOpenVisits = false, skipIfUnchange
     });
   }
 
+  const country = (travelData?.countries || []).find((c) => c.country_code === city.country_code) || null;
+
   currentCity = city;
   currentVisits = visits;
   lastRenderedSignature = nextSignature;
+  syncCityHeaderActions(city, country);
   syncEditLink(city);
   bindCityActions();
 
   const visitCount = visits.length > 0 ? visits.length : Number(city.visit_count) || 0;
 
-  const country = (travelData.countries || []).find((c) => c.country_code === city.country_code);
   const countryEn = country?.country_name_en || city.country_code || '';
   const stateEn = formatStateLabelEn(city, country);
   const badgeParts = [country?.region, countryEn, stateEn].filter(Boolean);
