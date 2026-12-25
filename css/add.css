@@ -439,13 +439,23 @@
 .photo-section-head label {
   margin: 0;
 }
-
 @media (max-width: 768px) {
-  /* 1. スポット写真を3列ちょうどに固定 */
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .add-page-wrap {
+    padding: 112px 12px 56px;
+    scroll-padding-top: 112px;
+  }
+
+  /* スポット写真を3列ちょうどに固定 */
   .spot-photos-mini {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
+    margin-top: 0;
+    margin-bottom: 10px;
   }
 
   .spot-photos-mini img {
@@ -454,17 +464,18 @@
     aspect-ratio: 4 / 3;
   }
 
-  /* 2 & 3. スポット上段：左に「バッジ＋下にスポット名」、右にボタン群を固定 */
+  /* スポット上段：左にバッジ＋下にスポット名、右にボタン群 */
   .spot-entry-head {
     align-items: flex-start;
     gap: 8px;
+    margin-bottom: 3px;
   }
 
   .spot-title-wrap {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 4px;
+    gap: 15px;
     flex: 1 1 auto;
     min-width: 0;
   }
@@ -483,19 +494,8 @@
 }
 
 @media (max-width: 768px) {
-  /* バッジとスポット名の間を少し広げる */
-  .spot-title-wrap {
-    gap: 15px;
-  }
-
-  /* ヘッダー下余白を詰める（写真との空きすぎ解消） */
-  .spot-entry-head {
-    margin-bottom: 3px;
-  }
-
-  /* 写真グリッド自体の余白も詰める */
-  .spot-photos-mini {
-    margin-top: 0;
-    margin-bottom: 10px;
+  body .add-page-wrap {
+    padding: 116px 12px 56px;
+    scroll-padding-top: 116px;
   }
 }
