@@ -110,6 +110,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     new THREE.SphereGeometry(GLOBE_RADIUS, 64, 64),
     new THREE.MeshStandardMaterial({ color: 0x0b3b6e, roughness: 0.75 })
   );
+  earthMesh.renderOrder = 0;
   globeGroup.add(earthMesh);
   globeGroup.add(
     new THREE.Mesh(
@@ -134,24 +135,53 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     return new THREE.Vector3(-r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
   };
   const japanCam = (dist = 300) => latLngToVec(36.2, 138.2, 1).normalize().multiplyScalar(dist);
-camera.position.copy(japanCam(300));
+  camera.position.copy(japanCam(300));
 
   const labelGroup = new THREE.Group(), overlayGroup = new THREE.Group(), pinGroup = new THREE.Group(), searchGroup = new THREE.Group();
   overlayGroup.visible = false;
+  overlayGroup.renderOrder = 2;
   globeGroup.add(labelGroup, overlayGroup, pinGroup, searchGroup);
 
   const countryLabels = [], cityPins = [], countryPins = [];
   let cachedCities = [], cachedCountries = [], activeCountryCode = null, activeCityKey = null, cameraAnim = null;
+  let cachedGeo = null;
+  let visitedHighlightEnabled = false;
   let searchRing = null, searchLabel = null;
 
   const getVisitedNames = (data) => {
     const set = new Set();
-    const codes = new Set([...(data?.countries || []), ...(data?.cities || [])].map((x) => String(x?.country_code || '').toUpperCase()).filter(Boolean));
-    (data?.countries || []).forEach((c) => [c?.country_name_en, c?.country_name, c?.country_code].map(normName).filter(Boolean).forEach((n) => set.add(n)));
-    codes.forEach((code) => { set.add(normName(code)); [dnEn?.of(code), dnJa?.of(code)].map(normName).filter(Boolean).forEach((n) => set.add(n)); });
+    const codes = new Set(
+      [...(data?.countries || []), ...(data?.cities || [])]
+        .map((x) => String(x?.country_code || '').toUpperCase())
+        .filter(Boolean)
+    );
+    (data?.countries || []).forEach((c) =>
+      [c?.country_name_en, c?.country_name, c?.country_code]
+        .map(normName)
+        .filter(Boolean)
+        .forEach((n) => set.add(n))
+    );
+    codes.forEach((code) => {
+      set.add(normName(code));
+      [dnEn?.of(code), dnJa?.of(code)]
+        .map(normName)
+        .filter(Boolean)
+        .forEach((n) => set.add(n));
+    });
     return set;
   };
-  const isVisitedFeature = (f, names) => { const n = normName(f?.properties?.name); return Boolean(n && (names.has(n) || names.has(n.replace(/\s+/g, '')))); };
+
+  const isVisitedFeature = (f, names) => {
+    const n = normName(f?.properties?.name);
+    if (!n) return false;
+    const compact = n.replace(/\s+/g, '');
+    if (names.has(n) || names.has(compact)) return true;
+    for (const target of names) {
+      if (target.length >= 4 && (n.startsWith(target) || target.startsWith(n))) return true;
+    }
+    return false;
+  };
+
   const featureCenter = (g) => {
     let ring = [];
     const pick = (rings) => rings.forEach((r) => { if (r.length > ring.length) ring = r; });
@@ -162,38 +192,80 @@ camera.position.copy(japanCam(300));
   };
 
   function buildGeoLayers(geo, data) {
-    labelGroup.clear(); overlayGroup.clear(); countryLabels.length = 0;
+    labelGroup.clear();
+    overlayGroup.clear();
+    countryLabels.length = 0;
     if (!geo?.features) return;
+
     const names = getVisitedNames(data);
-    const fillMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false });
-    const lineMat = new THREE.LineBasicMaterial({ color: 0x6ee7b7, transparent: true, opacity: 0.85 });
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const lineMat = new THREE.LineBasicMaterial({
+      color: 0x6ee7b7,
+      transparent: true,
+      opacity: 0.85
+    });
 
     geo.features.forEach((f) => {
+      const visited = isVisitedFeature(f, names);
       const c = featureCenter(f.geometry);
       if (f.properties?.name && c) {
         const el = document.createElement('div');
-        el.className = `country-label ${isVisitedFeature(f, names) ? 'is-visited' : ''}`;
+        el.className = `country-label ${visited ? 'is-visited' : ''}`;
         el.textContent = f.properties.name;
         const obj = new CSS2DObject(el);
         obj.position.copy(latLngToVec(c.lat, c.lng, GLOBE_RADIUS + 2.4));
-        labelGroup.add(obj); countryLabels.push(obj);
+        labelGroup.add(obj);
+        countryLabels.push(obj);
       }
-      if (!isVisitedFeature(f, names)) return;
-      const polys = f.geometry?.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry?.type === 'MultiPolygon' ? f.geometry.coordinates : [];
+      if (!visited) return;
+
+      const polys =
+        f.geometry?.type === 'Polygon'
+          ? [f.geometry.coordinates]
+          : f.geometry?.type === 'MultiPolygon'
+            ? f.geometry.coordinates
+            : [];
+
       polys.forEach((poly) => {
         const outer = poly?.[0];
         if (!outer || outer.length < 3) return;
-        overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(outer.map(([lng, lat]) => latLngToVec(lat, lng, GLOBE_RADIUS + 0.55))), lineMat));
-        const contour = outer.map(([lng, lat]) => new THREE.Vector2(lng, lat));
-        const holes = poly.slice(1).map((r) => r.map(([lng, lat]) => new THREE.Vector2(lng, lat)));
-        const tris = THREE.ShapeUtils.triangulateShape(contour, holes);
-        const pts = [...contour, ...holes.flat()], pos = [];
-        for (const [a, b, cIdx] of tris) {
-          const [pa, pb, pc] = [pts[a], pts[b], pts[cIdx]];
-          if (!pa || !pb || !pc) continue;
-          [latLngToVec(pa.y, pa.x, GLOBE_RADIUS + 0.35), latLngToVec(pb.y, pb.x, GLOBE_RADIUS + 0.35), latLngToVec(pc.y, pc.x, GLOBE_RADIUS + 0.35)].forEach((v) => pos.push(v.x, v.y, v.z));
-        }
-        if (pos.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); overlayGroup.add(new THREE.Mesh(g, fillMat)); }
+        const line = new THREE.LineLoop(
+          new THREE.BufferGeometry().setFromPoints(
+            outer.map(([lng, lat]) => latLngToVec(lat, lng, GLOBE_RADIUS + 0.55))
+          ),
+          lineMat
+        );
+        line.renderOrder = 3;
+        overlayGroup.add(line);
+        try {
+          const contour = outer.map(([lng, lat]) => new THREE.Vector2(lng, lat));
+          const holes = poly.slice(1).map((r) => r.map(([lng, lat]) => new THREE.Vector2(lng, lat)));
+          const tris = THREE.ShapeUtils.triangulateShape(contour, holes);
+          const pts = [...contour, ...holes.flat()];
+          const pos = [];
+          for (const [a, b, cIdx] of tris) {
+            const [pa, pb, pc] = [pts[a], pts[b], pts[cIdx]];
+            if (!pa || !pb || !pc) continue;
+            [
+              latLngToVec(pa.y, pa.x, GLOBE_RADIUS + 0.35),
+              latLngToVec(pb.y, pb.x, GLOBE_RADIUS + 0.35),
+              latLngToVec(pc.y, pc.x, GLOBE_RADIUS + 0.35)
+            ].forEach((v) => pos.push(v.x, v.y, v.z));
+          }
+          if (pos.length) {
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            const mesh = new THREE.Mesh(g, fillMat);
+            mesh.renderOrder = 2;
+            overlayGroup.add(mesh);
+          }
+        } catch (_) {}
       });
     });
   }
@@ -265,11 +337,10 @@ camera.position.copy(japanCam(300));
     dot.position.copy(pos);
     dot.userData = userData;
 
-    // 見た目を変えずに当たり判定だけ広げる透明ヒット球
     const hitMesh = new THREE.Mesh(
-  new THREE.SphereGeometry(Math.max(r * 2.0, 1.8), 10, 10),
-  new THREE.MeshBasicMaterial({ visible: false })
-);
+      new THREE.SphereGeometry(Math.max(r * 2.0, 1.8), 10, 10),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
     hitMesh.position.copy(pos);
     hitMesh.userData = userData;
 
@@ -314,6 +385,11 @@ camera.position.copy(japanCam(300));
       cityPins.push({ ...createPin(city.lat, city.lng, 0.62, 0.88, 1.28, 0xfacc15, { kind: 'city', cityKey: k, city }), cityKey: k, countryCode: city.country_code, city });
     });
     updatePinVisibility();
+
+    if (cachedGeo) {
+      buildGeoLayers(cachedGeo, { countries: cachedCountries, cities: cachedCities });
+      overlayGroup.visible = visitedHighlightEnabled;
+    }
   }
 
   const setActiveCountry = (code) => { activeCountryCode = code ? String(code).toUpperCase() : null; updatePinVisibility(); };
@@ -374,7 +450,6 @@ camera.position.copy(japanCam(300));
     const visiblePins = [...countryPins, ...cityPins].filter((p) => p.hitMesh.visible);
     let hit = raycaster.intersectObjects(visiblePins.map((p) => p.hitMesh))[0]?.object?.userData;
 
-    // それでも外れた場合は、画面上のピン中心から一定ピクセル以内をフォールバック採用
     if (!hit && visiblePins.length) {
       const isMobile = window.matchMedia('(max-width: 768px)').matches || vp.height > vp.width;
       const thresholdPx = isMobile ? 22 : 14;
@@ -410,7 +485,9 @@ camera.position.copy(japanCam(300));
   });
 
   document.getElementById('btn-reset-view')?.addEventListener('click', () => {
-    const prev = activeCountryCode; activeCityKey = null; clearSearchPin(); overlayGroup.visible = false;
+    const prev = activeCountryCode; activeCityKey = null; clearSearchPin();
+    visitedHighlightEnabled = false;
+    overlayGroup.visible = false;
     const badge = document.getElementById('btn-visited-countries'); badge?.classList.remove('is-active'); badge?.setAttribute('aria-pressed', 'false');
     updatePinVisibility();
     const list = cachedCities.filter((c) => String(c.country_code || '').toUpperCase() === prev);
@@ -480,7 +557,13 @@ camera.position.copy(japanCam(300));
         if (!txt || !window.topojson) return;
         const world = JSON.parse(txt);
         const geo = window.topojson.feature(world, world.objects.countries);
-        requestAnimationFrame(() => buildGeoLayers(geo, data));
+        cachedGeo = geo;
+        const sourceData =
+          cachedCountries.length || cachedCities.length
+            ? { countries: cachedCountries, cities: cachedCities }
+            : data;
+        buildGeoLayers(geo, sourceData);
+        overlayGroup.visible = visitedHighlightEnabled;
       })
       .catch(() => {});
 
@@ -495,7 +578,13 @@ camera.position.copy(japanCam(300));
     clearActiveCity,
     setSearchPin,
     clearSearchPin,
-    setVisitedHighlightMode: (v) => { overlayGroup.visible = Boolean(v); },
+    setVisitedHighlightMode: (v) => {
+      visitedHighlightEnabled = Boolean(v);
+      if (visitedHighlightEnabled && cachedGeo) {
+        buildGeoLayers(cachedGeo, { countries: cachedCountries, cities: cachedCities });
+      }
+      overlayGroup.visible = visitedHighlightEnabled;
+    },
     loadEarthAssets
   };
 }
