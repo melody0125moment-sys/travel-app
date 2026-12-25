@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="ja">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -9,12 +10,15 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Voyage Globe" />
   <link rel="manifest" href="../manifest.webmanifest" />
-  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png" />
+  <link rel="icon" href="../earth.ico" />
+  <link rel="icon" type="image/png" sizes="32x32" href="../earth.png" />
+  <link rel="apple-touch-icon" href="../earth.png" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
   <link rel="stylesheet" href="../css/base.css" />
   <link rel="stylesheet" href="../css/index.css" />
   <link rel="stylesheet" href="../css/city.css" />
 </head>
+
 <body class="city-detail-page">
   <header class="top-bar">
     <a href="../index.html" class="brand">
@@ -76,7 +80,8 @@
     </section>
   </main>
 
-  <div id="delete-confirm-modal" class="confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+  <div id="delete-confirm-modal" class="confirm-modal hidden" role="dialog" aria-modal="true"
+    aria-labelledby="delete-modal-title">
     <div class="confirm-modal-backdrop" data-close-delete-modal></div>
     <div class="confirm-modal-dialog">
       <div class="confirm-modal-icon">
@@ -114,4 +119,5 @@
 
   <script type="module" src="../js/city-detail.js"></script>
 </body>
+
 </html>
