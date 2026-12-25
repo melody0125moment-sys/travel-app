@@ -47,42 +47,86 @@ async function fetchBlob(urls, timeoutMs = 2500) {
 function blobToTex(blob, loader, srgb = false) {
   return new Promise((resolve, reject) => {
     const u = URL.createObjectURL(blob);
-    loader.load(u, (tex) => { URL.revokeObjectURL(u); if (srgb) tex.colorSpace = THREE.SRGBColorSpace; resolve(tex); }, undefined, (e) => { URL.revokeObjectURL(u); reject(e); });
+    loader.load(
+      u,
+      (tex) => { URL.revokeObjectURL(u); if (srgb) tex.colorSpace = THREE.SRGBColorSpace; resolve(tex); },
+      undefined,
+      (e) => { URL.revokeObjectURL(u); reject(e); }
+    );
   });
 }
 
 export function createGlobe({ container, onPinSelect, onCountrySelect, onResetClick }) {
+  const getViewportRect = () => {
+    const rect = container.getBoundingClientRect();
+    return {
+      left: rect.left || 0,
+      top: rect.top || 0,
+      width: Math.max(1, Math.round(rect.width || window.innerWidth)),
+      height: Math.max(1, Math.round(rect.height || window.innerHeight))
+    };
+  };
+
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 1400);
+  const initialVp = getViewportRect();
+  const camera = new THREE.PerspectiveCamera(42, initialVp.width / initialVp.height, 0.1, 1400);
+
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.setSize(initialVp.width, initialVp.height, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  Object.assign(renderer.domElement.style, { width: '100%', height: '100%', display: 'block' });
   container.appendChild(renderer.domElement);
 
   const labelRenderer = new CSS2DRenderer();
-  labelRenderer.setSize(window.innerWidth, window.innerHeight);
-  Object.assign(labelRenderer.domElement.style, { position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: '5' });
+  labelRenderer.setSize(initialVp.width, initialVp.height);
+  Object.assign(labelRenderer.domElement.style, {
+    position: 'absolute',
+    inset: '0',
+    width: '100%',
+    height: '100%',
+    pointerEvents: 'none',
+    zIndex: '5'
+  });
   container.appendChild(labelRenderer.domElement);
 
   const controls = new OrbitControls(camera, renderer.domElement);
-  Object.assign(controls, { enableDamping: true, dampingFactor: 0.12, rotateSpeed: 0.45, zoomSpeed: 0.7, enablePan: false, minDistance: 155, maxDistance: 540 });
+  Object.assign(controls, {
+    enableDamping: true,
+    dampingFactor: 0.12,
+    rotateSpeed: 0.45,
+    zoomSpeed: 0.7,
+    enablePan: false,
+    minDistance: 155,
+    maxDistance: 540
+  });
 
   scene.add(new THREE.AmbientLight(0xdbeafe, 0.95));
   const sun = new THREE.DirectionalLight(0xffffff, 1.7); sun.position.set(240, 150, 260); scene.add(sun);
   const rim = new THREE.DirectionalLight(0x38bdf8, 0.45); rim.position.set(-220, -90, -180); scene.add(rim);
 
   const globeGroup = new THREE.Group(); scene.add(globeGroup);
-  const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(GLOBE_RADIUS, 64, 64), new THREE.MeshStandardMaterial({ color: 0x0b3b6e, roughness: 0.75 }));
+  const earthMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(GLOBE_RADIUS, 64, 64),
+    new THREE.MeshStandardMaterial({ color: 0x0b3b6e, roughness: 0.75 })
+  );
   globeGroup.add(earthMesh);
-  globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(GLOBE_RADIUS + 4.2, 48, 48), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.13, side: THREE.BackSide })));
+  globeGroup.add(
+    new THREE.Mesh(
+      new THREE.SphereGeometry(GLOBE_RADIUS + 4.2, 48, 48),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.13, side: THREE.BackSide })
+    )
+  );
 
   const starPos = new Float32Array(1600 * 3);
   for (let i = 0; i < 1600; i++) {
     const r = 560 + Math.random() * 480, th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1);
-    starPos[i * 3] = r * Math.sin(ph) * Math.cos(th); starPos[i * 3 + 1] = r * Math.cos(ph); starPos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+    starPos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+    starPos[i * 3 + 1] = r * Math.cos(ph);
+    starPos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
   }
-  const starGeo = new THREE.BufferGeometry(); starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
   scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xe2e8f0, size: 1.5, transparent: true, opacity: 0.7 })));
 
   const latLngToVec = (lat, lng, r = GLOBE_RADIUS) => {
@@ -170,15 +214,40 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     const [la, lo] = [Number(lat), Number(lng)];
     if (!Number.isFinite(la) || !Number.isFinite(lo)) return;
     const n = latLngToVec(la, lo, 1).normalize(), pos = n.clone().multiplyScalar(GLOBE_RADIUS + 1.5);
-    searchRing = new THREE.Mesh(new THREE.RingGeometry(1, 1.55, 24), new THREE.MeshBasicMaterial({ color: 0xff6b3d, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }));
+    searchRing = new THREE.Mesh(
+      new THREE.RingGeometry(1, 1.55, 24),
+      new THREE.MeshBasicMaterial({ color: 0xff6b3d, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+    );
     searchRing.position.copy(pos); searchRing.lookAt(0, 0, 0); searchGroup.add(searchRing);
-    if (pinTex) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: pinTex, transparent: true, depthWrite: false })); sp.center.set(0.5, 0.04); sp.position.copy(pos); sp.scale.set(6, 7.5, 1); searchGroup.add(sp); }
+    if (pinTex) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: pinTex, transparent: true, depthWrite: false }));
+      sp.center.set(0.5, 0.04); sp.position.copy(pos); sp.scale.set(6, 7.5, 1); searchGroup.add(sp);
+    }
     if (label) {
-      const el = document.createElement('div'); el.style.pointerEvents = 'none';
-      const pill = Object.assign(document.createElement('span'), { className: 'country-label is-visited', textContent: label });
-      Object.assign(pill.style, { display: 'inline-block', background: 'rgba(234,67,28,.92)', color: '#fff', border: '1px solid rgba(255,255,255,.75)', padding: '1px 7px', borderRadius: '999px', fontSize: '10px', fontWeight: '700', whiteSpace: 'nowrap', transform: 'translateY(-450%)' });
+      const el = document.createElement('div');
+      el.style.pointerEvents = 'none';
+      const vp = getViewportRect();
+      const isMobile = window.matchMedia('(max-width: 768px)').matches || vp.height > vp.width;
+      const pill = Object.assign(document.createElement('span'), {
+        className: 'country-label is-visited',
+        textContent: label
+      });
+      Object.assign(pill.style, {
+        display: 'inline-block',
+        background: 'rgba(234,67,28,.92)',
+        color: '#fff',
+        border: '1px solid rgba(255,255,255,.75)',
+        padding: '1px 7px',
+        borderRadius: '999px',
+        fontSize: '10px',
+        fontWeight: '700',
+        whiteSpace: 'nowrap',
+        transform: isMobile ? 'translateY(-220%)' : 'translateY(-135%)'
+      });
       el.appendChild(pill);
-      searchLabel = new CSS2DObject(el); searchLabel.position.copy(n.clone().multiplyScalar(GLOBE_RADIUS + 8.5)); searchGroup.add(searchLabel);
+      searchLabel = new CSS2DObject(el);
+      searchLabel.position.copy(n.clone().multiplyScalar(GLOBE_RADIUS + (isMobile ? 5.6 : 4.2)));
+      searchGroup.add(searchLabel);
     }
   };
 
@@ -231,9 +300,23 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
 
   const focusCity = (city) => {
     if (!city) return;
-    setActiveCountry(city.country_code); activeCityKey = cityKey(city);
-    cameraAnim = { startPos: camera.position.clone(), endPos: latLngToVec(city.lat, city.lng, 1).normalize().multiplyScalar(Math.max(200, Math.min(240, camera.position.length()))), progress: 0 };
+    setActiveCountry(city.country_code);
+    activeCityKey = cityKey(city);
+    const { width, height } = getViewportRect();
+    const isMobile = window.matchMedia('(max-width: 768px)').matches || height > width;
+    const minDist = isMobile ? 158 : 200;
+    const maxDist = isMobile ? 178 : 240;
+    const currentDist = camera.position.length();
+    const targetDist = isMobile
+      ? Math.max(minDist, Math.min(maxDist, currentDist * 0.85))
+      : Math.max(minDist, Math.min(maxDist, currentDist));
+    cameraAnim = {
+      startPos: camera.position.clone(),
+      endPos: latLngToVec(city.lat, city.lng, 1).normalize().multiplyScalar(targetDist),
+      progress: 0
+    };
   };
+
   const focusCountry = (country, { distance = 390 } = {}) => {
     const code = String(country?.country_code || '').toUpperCase();
     const list = cachedCities.filter((c) => String(c.country_code || '').toUpperCase() === code);
@@ -241,12 +324,15 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     setActiveCountry(code); activeCityKey = null;
     const metaMap = new Map(cachedCountries.filter((c) => c?.country_code).map((c) => [String(c.country_code).toUpperCase(), c]));
     const coord = resolveCountryCoord(code, list, metaMap);
-    cameraAnim = { startPos: camera.position.clone(), endPos: latLngToVec(coord.lat, coord.lng, 1).normalize().multiplyScalar(distance), progress: 0 };
+    const { width, height } = getViewportRect();
+    const finalDist = height > width ? Math.max(distance, 420) : distance;
+    cameraAnim = { startPos: camera.position.clone(), endPos: latLngToVec(coord.lat, coord.lng, 1).normalize().multiplyScalar(finalDist), progress: 0 };
   };
 
   const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
   renderer.domElement.addEventListener('click', (e) => {
-    mouse.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    const vp = getViewportRect();
+    mouse.set(((e.clientX - vp.left) / vp.width) * 2 - 1, -((e.clientY - vp.top) / vp.height) * 2 + 1);
     raycaster.setFromCamera(mouse, camera);
     const hit = raycaster.intersectObjects([...countryPins, ...cityPins].filter((p) => p.dot.visible).map((p) => p.dot))[0]?.object?.userData;
     if (!hit) return;
@@ -266,10 +352,19 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     updatePinVisibility();
     const list = cachedCities.filter((c) => String(c.country_code || '').toUpperCase() === prev);
     const metaMap = new Map(cachedCountries.filter((c) => c?.country_code).map((c) => [String(c.country_code).toUpperCase(), c]));
-    const endPos = prev && list.length ? latLngToVec(...Object.values(resolveCountryCoord(prev, list, metaMap)), 1).normalize().multiplyScalar(390) : japanCam(390);
+    const coord = prev && list.length ? resolveCountryCoord(prev, list, metaMap) : null;
+    const endPos = coord ? latLngToVec(coord.lat, coord.lng, 1).normalize().multiplyScalar(390) : japanCam(390);
     cameraAnim = { startPos: camera.position.clone(), endPos, progress: 0 };
     onResetClick?.(prev);
   });
+
+  const syncViewport = () => {
+    const vp = getViewportRect();
+    camera.aspect = vp.width / vp.height;
+    camera.updateProjectionMatrix();
+    renderer.setSize(vp.width, vp.height, false);
+    labelRenderer.setSize(vp.width, vp.height);
+  };
 
   const tmpPos = new THREE.Vector3(), tmpDir = new THREE.Vector3();
   const animate = (now = 0) => {
@@ -288,12 +383,10 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     if (searchRing) searchRing.scale.setScalar(1 + Math.sin(now * 0.008) * 0.25);
     renderer.render(scene, camera); labelRenderer.render(scene, camera);
   };
+  syncViewport();
   animate();
 
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight); labelRenderer.setSize(window.innerWidth, window.innerHeight);
-  });
+  window.addEventListener('resize', syncViewport);
 
   async function loadEarthAssets(data) {
     const loader = new THREE.TextureLoader();
@@ -331,5 +424,15 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     await Promise.allSettled([earthP, bumpP, geoP]);
   }
 
-  return { renderPins, focusCity, focusCountry, setActiveCountry, clearActiveCity, setSearchPin, clearSearchPin, setVisitedHighlightMode: (v) => { overlayGroup.visible = Boolean(v); }, loadEarthAssets };
+  return {
+    renderPins,
+    focusCity,
+    focusCountry,
+    setActiveCountry,
+    clearActiveCity,
+    setSearchPin,
+    clearSearchPin,
+    setVisitedHighlightMode: (v) => { overlayGroup.visible = Boolean(v); },
+    loadEarthAssets
+  };
 }
