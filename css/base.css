@@ -321,3 +321,12 @@ body {
     display: none;
   }
 }
+
+@media (max-width: 768px) {
+  input,
+  select,
+  textarea,
+  .search-box input {
+    font-size: 16px;
+  }
+}
