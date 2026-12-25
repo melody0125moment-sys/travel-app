@@ -261,13 +261,20 @@
 
 @media (max-width: 768px) {
   .city-detail-page .top-bar {
-    top: 12px;
-    left: 12px;
-    max-width: calc(100% - 24px);
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 40;
+    max-width: none;
+    padding: calc(10px + env(safe-area-inset-top)) 12px 12px;
+    background: rgba(6, 13, 31, 0.94);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
   }
 
   .city-detail-page .add-page-wrap {
-    padding: 84px 12px 48px;
+    padding: calc(116px + env(safe-area-inset-top)) 12px 48px;
+    scroll-padding-top: calc(116px + env(safe-area-inset-top));
   }
 }
 
@@ -485,7 +492,7 @@
 
 /* 上部の空きすぎ調整（既存の .add-page-wrap を上書き） */
 .city-detail-page .add-page-wrap {
-  padding-top: 64px;
+  padding-top: 84px;
 }
 
 .city-detail-page .section-title {
@@ -495,6 +502,7 @@
 
 @media (max-width: 768px) {
   .city-detail-page .add-page-wrap {
-    padding-top: 64px;
+    padding-top: calc(116px + env(safe-area-inset-top));
+    scroll-padding-top: calc(116px + env(safe-area-inset-top));
   }
 }
