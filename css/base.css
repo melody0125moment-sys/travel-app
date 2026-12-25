@@ -240,3 +240,111 @@ body {
     z-index: -1;
   }
 }
+
+@media (max-width: 768px) {
+  /* 上部バーの「+ 記録を追加」を非表示 */
+  body .top-bar .action-buttons .btn-primary,
+  body .top-bar .action-buttons a[href*="add"] {
+    display: none;
+  }
+
+  /* VOYAGE LOG と「← 地球儀へ戻る」を横並び1行に */
+  body .top-bar {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    padding-bottom: 10px;
+  }
+
+  body .top-bar .brand {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  body .top-bar .action-buttons {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  body .top-bar .btn-ghost {
+    white-space: nowrap;
+  }
+
+  /* 1行になった分だけ、上のぼかしレイヤーと本文の逃げを詰める */
+  body .top-bar::before {
+    height: 68px;
+  }
+
+  body .add-page-wrap {
+    padding-top: 76px;
+    scroll-padding-top: 76px;
+  }
+}
+
+@media (max-width: 768px) {
+  body .city-title-row {
+    position: static;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding-right: 0;
+    width: 100%;
+  }
+
+  body #btn-refresh-city {
+    position: static;
+    margin-left: auto;
+    flex-shrink: 0;
+    z-index: 2;
+  }
+}
+
+.back-to-top-btn {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(186, 230, 253, 0.28);
+  background: rgba(15, 23, 42, 0.88);
+  color: #e2e8f0;
+  font-size: 16px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(8px);
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease, border-color 0.2s ease;
+}
+
+.back-to-top-btn.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.back-to-top-btn:hover {
+  border-color: rgba(186, 230, 253, 0.65);
+  background: rgba(30, 41, 59, 0.95);
+}
+
+@media (max-width: 768px) {
+  .back-to-top-btn {
+    right: 14px;
+    bottom: 14px;
+    width: 40px;
+    height: 40px;
+    font-size: 14px;
+  }
+}

@@ -523,6 +523,63 @@ form?.addEventListener('submit', async (e) => {
   }, 1500);
 });
 
+function mountBackToTopButton(threshold = 100) {
+  if (typeof document === 'undefined') return;
+
+  let btn = document.getElementById('btn-back-to-top');
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.id = 'btn-back-to-top';
+    btn.type = 'button';
+    btn.className = 'back-to-top-btn';
+    btn.setAttribute('aria-label', '上部に戻る');
+   btn.innerHTML =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
+
+    btn.style.position = 'fixed';
+    btn.style.right = '20px';
+    btn.style.bottom = '20px';
+    btn.style.zIndex = '9999';
+
+    btn.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      document.querySelectorAll('.add-page-wrap, .detail-panel, main').forEach((el) => {
+        el.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+
+    (document.body || document.documentElement).appendChild(btn);
+  }
+
+  const sync = () => {
+    const targets = [
+      document.scrollingElement,
+      document.documentElement,
+      document.body,
+      ...document.querySelectorAll('.add-page-wrap, .detail-panel, main')
+    ].filter(Boolean);
+
+    const maxY = targets.reduce(
+      (max, el) => Math.max(max, el.scrollTop || 0),
+      window.scrollY || 0
+    );
+    const show = maxY >= threshold;
+
+    btn.classList.toggle('is-visible', show);
+    btn.style.opacity = show ? '1' : '0';
+    btn.style.visibility = show ? 'visible' : 'hidden';
+    btn.style.pointerEvents = show ? 'auto' : 'none';
+  };
+
+  if (!btn.dataset.scrollBound) {
+    btn.dataset.scrollBound = '1';
+    window.addEventListener('scroll', sync, { passive: true });
+    document.addEventListener('scroll', sync, { passive: true, capture: true });
+  }
+  sync();
+}
+
 initDateSelects();
 initCompanionsUI();
 initQueryPrefill(form, geocodeInput);
+mountBackToTopButton(100);
