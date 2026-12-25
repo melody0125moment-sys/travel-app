@@ -1,4 +1,19 @@
-import { GAS_API_URL as CONFIG_GAS_API_URL } from '../config.js';
+async function resolveGasApiUrl() {
+  try {
+    const localMod = await import('../config.local.js');
+    const localUrl = String(localMod?.GAS_API_URL || '').trim();
+    if (localUrl) return localUrl;
+  } catch (_) {}
+
+  try {
+    const baseMod = await import('../config.js');
+    return String(baseMod?.GAS_API_URL || '').trim();
+  } catch (_) {
+    return '';
+  }
+}
+
+const CONFIG_GAS_API_URL = await resolveGasApiUrl();
 
 export const STORAGE_KEY = 'voyage_log_custom_data_v1';
 export const SHEET_CACHE_KEY = 'voyage_log_sheet_cache_v1';
