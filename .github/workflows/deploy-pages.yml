@@ -1,0 +1,48 @@
+name: Deploy Voyage Log to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate config.js from Secrets
+        env:
+          GAS_API_URL: ${{ secrets.GAS_API_URL }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const url = process.env.GAS_API_URL || "";
+            const content = `export const GAS_API_URL = ${JSON.stringify(url)};\n`;
+            fs.writeFileSync("config.js", content, "utf8");
+          '
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

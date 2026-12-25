@@ -4,8 +4,7 @@ export const FORCE_REFRESH_KEY = 'voyage_force_refresh';
 export const FORCE_REFRESH_CITY_KEY = 'voyage_force_refresh_city';
 export const STAY_GAP_DAYS = 7;
 
-// GAS WebアプリのURLをここに設定（空文字なら data.json のみで動作）
-export const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxRYNaaKvkHufSS9aSC2xMsTLgU7mEWBjZ5C-t47BLu_3m6DOl3GBY-uVyLQ18vE4WGyA/exec';
+export { GAS_API_URL } from '../config.js';
 
 const BLOCKED_PHOTO_HOSTS = new Set(['images.unsplash.com']);
 const MEMORY_CACHE_TTL_MS = 15000;
