@@ -5,6 +5,37 @@ import {
   renderTimelineSection, setPhotosSectionVisible, setVisitHelpMessage
 } from './side-panel-common.js';
 
+const CITY_NAME_EN_FALLBACK = {
+  '東京都': 'Tokyo',
+  '京都府': 'Kyoto',
+  '大阪府': 'Osaka',
+  '北海道': 'Hokkaido',
+  '福岡県': 'Fukuoka',
+  '沖縄県': 'Okinawa',
+  '愛知県': 'Aichi',
+  '兵庫県': 'Hyogo',
+  '宮城県': 'Miyagi',
+  '広島県': 'Hiroshima'
+};
+
+function resolveCityNameEn(city) {
+  const raw = String(city?.city_name_en || '').trim();
+  if (raw && !/[一-龥ぁ-んァ-ン]/.test(raw)) return raw;
+  const key = String(city?.city_name || '').trim();
+  return CITY_NAME_EN_FALLBACK[key] || raw;
+}
+
+function hideVisitedPlacesHeading() {
+  const panel = document.querySelector('.detail-panel');
+  if (!panel) return;
+  panel.querySelectorAll('h1, h2, h3, h4, .section-title').forEach((el) => {
+    const text = (el.textContent || '').trim();
+    if (/VISITED\s*PLACES/i.test(text)) {
+      el.style.display = 'none';
+    }
+  });
+}
+
 export function renderCityPanel({ travelData, country, city, buildCityDetailUrl, buildAddPlaceUrl, buildVisitDetailUrl, onBackToCountry }) {
   const badgeEl = document.getElementById('country-region-badge');
   const subEnEl = document.getElementById('country-sub-en');
@@ -24,7 +55,7 @@ export function renderCityPanel({ travelData, country, city, buildCityDetailUrl,
   if (badgeEl) badgeEl.textContent = [country.region || 'WORLD', countryLabelEn, stateLabelEn].filter(Boolean).join(' / ');
   document.getElementById('country-name').textContent = city.city_name;
   if (subEnEl) {
-    const cityEn = String(city.city_name_en || '').trim();
+    const cityEn = resolveCityNameEn(city);
     subEnEl.textContent = cityEn;
     subEnEl.style.display = cityEn ? '' : 'none';
   }
@@ -62,4 +93,6 @@ export function renderCityPanel({ travelData, country, city, buildCityDetailUrl,
     placement: 'before-photos',
     visible: true
   });
+
+  requestAnimationFrame(hideVisitedPlacesHeading);
 }
