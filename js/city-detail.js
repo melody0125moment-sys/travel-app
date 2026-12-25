@@ -453,6 +453,19 @@ function syncCityHeaderActions(city, country = null) {
   if (!city) return;
 
   document.getElementById('btn-back-to-log')?.remove();
+  document.getElementById('btn-edit-city')?.remove();
+  document.getElementById('btn-delete-city')?.remove();
+
+  const refreshBtn = document.getElementById('btn-refresh-city');
+  const actionParent = refreshBtn?.parentElement;
+  if (actionParent) {
+    actionParent.querySelectorAll('a, button').forEach((el) => {
+      if (el.id === 'btn-refresh-city') return;
+      if (/編集|削除/.test(el.textContent || '')) {
+        el.remove();
+      }
+    });
+  }
 
   const titleEl = document.getElementById('city-name');
   if (!titleEl || !titleEl.parentNode) return;
@@ -840,16 +853,8 @@ function openRequestedVisitFromUrl() {
   });
 }
 
-function syncEditLink(city) {
-  const editLink = document.getElementById('btn-edit-city');
-  if (!editLink || !city) return;
-
-  const nextParams = new URLSearchParams();
-  nextParams.set('mode', 'edit');
-  if (city.city_id) nextParams.set('id', String(city.city_id));
-  const key = getCityDedupKey(city);
-  if (key) nextParams.set('key', key);
-  editLink.href = `add.html?${nextParams.toString()}`;
+function syncEditLink(_city) {
+  document.getElementById('btn-edit-city')?.remove();
 }
 
 function stopRefreshLoop(label = '更新') {
