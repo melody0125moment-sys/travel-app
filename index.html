@@ -91,6 +91,105 @@
       }
     }
   </script>
+  <script>
+    (() => {
+      const mq = window.matchMedia('(max-width: 768px)');
+      let userCollapsed = true;
+      let syncing = false;
+
+      const getPanel = () => document.querySelector('.detail-panel');
+
+      const ensureToggle = (panel) => {
+        const header = panel.querySelector('.location-header');
+        if (!header) return null;
+
+        let btn = panel.querySelector('.sp-panel-toggle');
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'sp-panel-toggle';
+        }
+        if (btn.parentElement !== header) {
+          header.appendChild(btn);
+        }
+        document.querySelectorAll('.sp-panel-toggle').forEach((el) => {
+          if (el !== btn) el.remove();
+        });
+        return btn;
+      };
+
+      const isCityDetailView = (panel) =>
+        Boolean(
+          panel.querySelector('.back-btn, .btn-back, [data-back-to-country]') ||
+            Array.from(panel.querySelectorAll('a, button')).some((el) =>
+              el.textContent.trim().includes('を見る')
+            )
+        );
+
+      const applyState = () => {
+        const panel = getPanel();
+        if (!panel || syncing) return;
+        syncing = true;
+        try {
+          const btn = ensureToggle(panel);
+          panel.style.maxHeight = '';
+
+          if (!mq.matches) {
+            if (btn) btn.style.display = 'none';
+            panel.classList.remove('is-collapsed', 'is-city-view');
+            panel.removeAttribute('aria-expanded');
+            return;
+          }
+
+          const cityView = isCityDetailView(panel);
+          if (btn) {
+            btn.style.display = 'inline-flex';
+            btn.textContent = userCollapsed ? '▾' : '▴';
+            btn.setAttribute('aria-label', userCollapsed ? '開く' : '閉じる');
+          }
+          panel.classList.toggle('is-collapsed', userCollapsed);
+          panel.classList.toggle('is-city-view', cityView);
+          panel.setAttribute('aria-expanded', String(!userCollapsed));
+        } finally {
+          syncing = false;
+        }
+      };
+
+      document.addEventListener(
+        'click',
+        (e) => {
+          if (!mq.matches) return;
+          const panel = getPanel();
+          if (!panel || !panel.contains(e.target)) return;
+
+          if (e.target.closest('a, input, textarea, select, label, .tab-btn, .city-menu-item, button:not(.sp-panel-toggle)')) {
+            requestAnimationFrame(applyState);
+            return;
+          }
+
+          e.preventDefault();
+          e.stopPropagation();
+          userCollapsed = !userCollapsed;
+          applyState();
+        },
+        true
+      );
+
+      mq.addEventListener('change', () => {
+        if (!mq.matches) userCollapsed = false;
+        applyState();
+      });
+
+      const panel = getPanel();
+      if (panel) {
+        new MutationObserver(() => {
+          if (!syncing) requestAnimationFrame(applyState);
+        }).observe(panel, { childList: true, subtree: true });
+      }
+
+      applyState();
+    })();
+  </script>
   <script type="module">
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
