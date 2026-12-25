@@ -136,6 +136,7 @@ export function formatCandidateLabel(item, preferJa = true) {
   const normRaw = normalizeDiacritics(rawName).toLowerCase();
   const nameJa =
     nd['name:ja']?.trim() ||
+    (hasCjk(item?.label) ? String(item.label).trim() : '') ||
     (hasCjk(rawName) ? rawName : '') ||
     (hasCjk(addr.state) ? String(addr.state).trim() : '') ||
     (preferJa ? EN_TO_JA_PLACE[normRaw] || '' : '');
@@ -383,6 +384,7 @@ export async function searchPlaces(rawQuery) {
     } catch (_) {}
   }
 
+  const enHint = JA_TO_EN_HINT[q] || '';
   if (collected.length < 3) {
     try {
       const photonMapped = await fetchPhotonMapped(enHint || q);
@@ -404,11 +406,26 @@ export async function applyCandidateToForm(form, item) {
   const cc = (addr.country_code || '').toUpperCase();
   const placeType = classifyPlaceType(item);
   const rawQuery = String(document.getElementById('geocode_query')?.value || '').trim();
-  const nameJa = pickName(item, addr, ['ja']) || item.name || rawQuery;
+  const rawItemName = String(item?.name || '').trim();
+  const normNameKey = normalizeDiacritics(rawItemName || rawQuery).toLowerCase();
+
+  const ndJa = String(item?.namedetails?.['name:ja'] || '').trim();
+  const labelJa = hasCjk(item?.label) ? String(item.label).trim() : '';
+  const addrStateJa = hasCjk(addr.state) ? String(addr.state).trim() : '';
+
+  let nameJa =
+    ndJa ||
+    labelJa ||
+    (hasCjk(rawItemName) ? rawItemName : '') ||
+    addrStateJa ||
+    EN_TO_JA_PLACE[normNameKey] ||
+    (hasCjk(rawQuery) ? rawQuery : '') ||
+    '';
+
   const rawNameEn =
     pickName(item, addr, ['en']) ||
     (/^[a-zA-Z0-9\s.'-]+$/.test(rawQuery) ? rawQuery : '') ||
-    item.name ||
+    rawItemName ||
     nameJa;
   const nameEn = normalizeDiacritics(rawNameEn);
   const latNum = Number(item.lat);
@@ -440,6 +457,21 @@ export async function applyCandidateToForm(form, item) {
   );
   const rawStateJa = String(jaAddr.state || jaAddr.region || addr.state || '').trim();
   const stateJa = hasCjk(rawStateJa) ? rawStateJa : '';
+
+  if (!hasCjk(nameJa)) {
+    const revJaName = String(jaNd['name:ja'] || '').trim();
+    const revJaPlace =
+      placeType === 'island'
+        ? jaAddr.island
+        : placeType === 'city'
+          ? jaAddr.city || jaAddr.town || jaAddr.village || jaAddr.state
+          : jaAddr.state || jaAddr.city || jaAddr.town || jaAddr.village;
+    nameJa =
+      (hasCjk(revJaName) ? revJaName : '') ||
+      (hasCjk(revJaPlace) ? String(revJaPlace).trim() : '') ||
+      EN_TO_JA_PLACE[normalizeDiacritics(nameEn).toLowerCase()] ||
+      rawItemName;
+  }
 
   document.getElementById('country_name').value = countryJa;
   document.getElementById('country_name_en').value = normalizeDiacritics(
