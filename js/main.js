@@ -2,6 +2,7 @@ import { loadTravelData, getCityDedupKey } from './travel-data.js';
 import { initLightbox } from './photo-viewer.js';
 import { createGlobe } from './globe-3d.js';
 import { createPanel } from './side-panel-common.js';
+import { findJpPrefectureMatches } from './jp-prefectures.js';
 
 let travelData = { countries: [], cities: [] };
 let activeCityKey = null;
@@ -192,6 +193,7 @@ const geocodeCache = new Map();
 let searchTimer = null;
 let searchSeq = 0;
 let searchAbort = null;
+let isComposingSearch = false;
 
 const regionDisplayJa =
   typeof Intl?.DisplayNames === 'function'
@@ -381,25 +383,50 @@ const EXCLUDED_EXTERNAL_TYPES = new Set([
   'county',
   'municipality',
   'district',
-  'postcode'
+  'postcode',
+  'railway',
+  'station',
+  'stop'
 ]);
 
-const FINE_ADMIN_SUFFIX_RE = /(市|区|町|村|郡|支庁|振興局)$/;
+const JP_FINE_CITY_RE = /(市|区|町|村|郡|支庁|振興局)$/;
+const JP_PREF_RE = /(都|道|府|県)$/;
+
+function isAdministrativeRegionType(placeType, r) {
+  const t = String(placeType || '').toLowerCase();
+  const rawType = String(r?.type || '').toLowerCase();
+  return (
+    t === 'state' ||
+    t === 'province' ||
+    t === 'region' ||
+    rawType === 'administrative' ||
+    r?.class === 'boundary'
+  );
+}
 
 function isAllowedExternalCandidate(r, addr, placeType, isCountry) {
   if (isCountry) return true;
   if (placeType === 'island' || placeType === 'archipelago') return true;
   if (EXCLUDED_EXTERNAL_TYPES.has(placeType)) return false;
 
+  const cc = String(addr.country_code || '').toUpperCase();
+  const stateName = String(addr.state || '').trim();
+  const firstDisplay = String(r.display_name || '').split(',')[0]?.trim() || '';
+  const isAdminRegion = isAdministrativeRegionType(placeType, r);
   const primary =
-    addr.island ||
-    addr.archipelago ||
-    addr.city ||
-    addr.state ||
-    String(r.display_name || '').split(',')[0]?.trim() ||
-    '';
+    isAdminRegion && cc === 'JP' && JP_PREF_RE.test(stateName || firstDisplay)
+      ? stateName || firstDisplay
+      : addr.island ||
+        addr.archipelago ||
+        (isAdminRegion ? stateName || addr.city || firstDisplay : addr.city || stateName || firstDisplay) ||
+        '';
   if (!primary) return false;
-  if (FINE_ADMIN_SUFFIX_RE.test(primary)) return false;
+
+  if (cc === 'JP') {
+    if (isAdminRegion && JP_PREF_RE.test(primary)) return true;
+    if (JP_FINE_CITY_RE.test(primary)) return false;
+  }
+
   return true;
 }
 
@@ -419,14 +446,19 @@ function mapNominatimRow(r, fallbackQuery) {
 
   if (!isAllowedExternalCandidate(r, addr, placeType, isCountry)) return null;
 
+  const countryCode = String(addr.country_code || '').toUpperCase();
+  const isAdminRegion = isAdministrativeRegionType(placeType, r);
+  const stateName = String(addr.state || '').trim();
+  const firstDisplay = String(r.display_name || '').split(',')[0]?.trim() || fallbackQuery;
+
   const primary = isCountry
-    ? addr.country || String(r.display_name || '').split(',')[0]?.trim() || fallbackQuery
-    : addr.island ||
-      addr.archipelago ||
-      addr.city ||
-      addr.state ||
-      String(r.display_name || '').split(',')[0]?.trim() ||
-      fallbackQuery;
+    ? addr.country || firstDisplay
+    : countryCode === 'JP' && isAdminRegion && JP_PREF_RE.test(stateName || firstDisplay)
+      ? stateName || firstDisplay
+      : addr.island ||
+        addr.archipelago ||
+        (isAdminRegion ? stateName || addr.city || firstDisplay : addr.city || stateName || firstDisplay) ||
+        fallbackQuery;
 
   const kind = isCountry
     ? 'country'
@@ -437,8 +469,8 @@ function mapNominatimRow(r, fallbackQuery) {
         label: `${primary} ${addr.island || ''} ${addr.archipelago || ''}`
       });
 
-  const typeLabel = kind === 'island' ? '島' : '都市';
-  const countryCode = String(addr.country_code || '').toUpperCase();
+  const isPref = countryCode === 'JP' && isAdminRegion && JP_PREF_RE.test(primary);
+  const typeLabel = kind === 'island' ? '島' : isPref ? '都道府県' : '都市';
   const stateLabel = formatStateLabel(countryCode, addr.state);
   const subParts = [addr.country, stateLabel, isCountry ? null : typeLabel, '未訪問'].filter(
     Boolean
@@ -449,7 +481,8 @@ function mapNominatimRow(r, fallbackQuery) {
     category: isCountry ? 'country' : 'place',
     label: primary,
     subLabel: subParts.join(' · '),
-    placeType: kind,
+    placeType: isPref ? 'state' : kind,
+    isAdminRegion,
     addresstype: r.addresstype,
     type: r.type,
     state: addr.state || '',
@@ -472,6 +505,7 @@ function mapOpenMeteoResult(item, fallbackQuery) {
   const countryName = String(item?.country || '').trim();
   const admin1 = String(item?.admin1 || '').trim();
   const fcode = String(item?.feature_code || '').toUpperCase();
+  const population = Number(item?.population) || 0;
 
   const isCountry = fcode === 'PCLI' || fcode === 'PCL';
   const isIsland =
@@ -487,15 +521,18 @@ function mapOpenMeteoResult(item, fallbackQuery) {
     !isCountry &&
     !isIsland &&
     fcode &&
-    !/^PPL(X|S|Q|W|C)?$/.test(fcode) &&
-    !fcode.startsWith('ADM1')
+    !/^PPL/.test(fcode) &&
+    !fcode.startsWith('ADM')
   ) {
     return null;
   }
 
+  const isAdminRegion = fcode.startsWith('ADM1');
+  const label = code === 'JP' && isAdminRegion && JP_PREF_RE.test(admin1) ? admin1 : name || fallbackQuery;
+  const isPref = code === 'JP' && JP_PREF_RE.test(label);
   const kind = isCountry ? 'country' : isIsland ? 'island' : 'city';
   const stateLabel = formatStateLabel(code, admin1);
-  const typeLabel = kind === 'island' ? '島' : '都市';
+  const typeLabel = kind === 'island' ? '島' : isPref ? '都道府県' : '都市';
   const subParts = [countryName, stateLabel, isCountry ? null : typeLabel, '未訪問'].filter(
     Boolean
   );
@@ -503,11 +540,14 @@ function mapOpenMeteoResult(item, fallbackQuery) {
   return {
     isExternal: true,
     category: isCountry ? 'country' : 'place',
-    label: name || fallbackQuery,
+    label,
     subLabel: subParts.join(' · '),
-    placeType: kind,
+    placeType: isPref ? 'state' : kind,
+    isAdminRegion,
     addresstype: isCountry ? 'country' : isIsland ? 'island' : 'city',
     type: fcode || 'place',
+    featureCode: fcode,
+    population,
     state: admin1,
     lat,
     lng,
@@ -516,30 +556,39 @@ function mapOpenMeteoResult(item, fallbackQuery) {
   };
 }
 
+async function fetchNominatimQuery(q, signal) {
+  const nomUrl =
+    `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6` +
+    `&accept-language=ja,en&q=${encodeURIComponent(q)}`;
+  const nomRes = await fetch(nomUrl, { signal, headers: { Accept: 'application/json' } }).catch(
+    () => null
+  );
+  if (!nomRes?.ok) return [];
+  const rows = await nomRes.json().catch(() => []);
+  return Array.isArray(rows) ? rows : [];
+}
+
 async function fetchExternalPlaces(query, signal) {
   const trimmed = query.trim();
   const key = trimmed.toLowerCase();
   if (geocodeCache.has(key)) return geocodeCache.get(key);
 
-  const regionHits = findMatchingRegionCodes(trimmed);
-  const queriesToTry = [trimmed];
-  for (const hit of regionHits) {
-    if (hit?.name && !queriesToTry.includes(hit.name)) {
-      queriesToTry.push(hit.name);
-    }
+  const jpPrefHits = findJpPrefectureMatches(trimmed);
+  if (jpPrefHits.length > 0) {
+    geocodeCache.set(key, jpPrefHits);
+    return jpPrefHits;
   }
 
   const mapped = [];
 
-  for (const q of queriesToTry.slice(0, 2)) {
-    const url =
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}` +
-      `&count=12&language=ja&format=json`;
-    const res = await fetch(url, { signal, headers: { Accept: 'application/json' } }).catch(
-      () => null
-    );
-    if (!res?.ok) continue;
-
+  // Open-Meteo は入力語そのものだけ引き、別名クエリによる無関係な混入を防ぐ
+  const url =
+    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(trimmed)}` +
+    `&count=12&language=ja&format=json`;
+  const res = await fetch(url, { signal, headers: { Accept: 'application/json' } }).catch(
+    () => null
+  );
+  if (res?.ok) {
     const json = await res.json().catch(() => null);
     const results = Array.isArray(json?.results) ? json.results : [];
     for (const item of results) {
@@ -548,24 +597,86 @@ async function fetchExternalPlaces(query, signal) {
     }
   }
 
-  if (!mapped.some((p) => p.category === 'country')) {
-    const nomUrl =
-      `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8` +
-      `&accept-language=ja,en&q=${encodeURIComponent(trimmed)}`;
-    const nomRes = await fetch(nomUrl, { signal, headers: { Accept: 'application/json' } }).catch(
-      () => null
+  const hasAdminSuffix = /(都|道|府|県|市|区|町|村|島)$/.test(trimmed);
+  const isAsciiWord = /^[a-zA-Z\s-]+$/.test(trimmed);
+  const shouldTryJpSuffixes =
+    !isAsciiWord &&
+    !hasAdminSuffix &&
+    trimmed.length >= 2 &&
+    trimmed.length <= 6;
+
+  if (shouldTryJpSuffixes) {
+    const suffixQueries = [`${trimmed}府`, `${trimmed}県`, `${trimmed}都`, `${trimmed}道`];
+    const suffixRowsList = await Promise.all(
+      suffixQueries.map((q) => fetchNominatimQuery(q, signal))
     );
-    if (nomRes?.ok) {
-      const rows = await nomRes.json().catch(() => []);
-      for (const r of Array.isArray(rows) ? rows : []) {
+    let foundJpPref = false;
+    for (const rows of suffixRowsList) {
+      for (const r of rows) {
+        const converted = mapNominatimRow(r, trimmed);
+        if (!converted) continue;
+        mapped.push(converted);
+        if (
+          converted.country_code === 'JP' &&
+          (converted.placeType === 'state' || JP_PREF_RE.test(converted.label || ''))
+        ) {
+          foundJpPref = true;
+        }
+      }
+    }
+    if (!foundJpPref) {
+      const baseRows = await fetchNominatimQuery(trimmed, signal);
+      for (const r of baseRows) {
+        const converted = mapNominatimRow(r, trimmed);
+        if (converted) mapped.push(converted);
+      }
+    }
+  } else {
+    const nomQueries = [trimmed];
+    if (isAsciiWord && !/\b(prefecture|province|state)\b/i.test(trimmed)) {
+      nomQueries.push(`${trimmed} prefecture`);
+    }
+    for (const q of nomQueries) {
+      const rows = await fetchNominatimQuery(q, signal);
+      for (const r of rows) {
         const converted = mapNominatimRow(r, trimmed);
         if (converted) mapped.push(converted);
       }
     }
   }
 
-  geocodeCache.set(key, mapped);
+  if (mapped.length > 0) {
+    geocodeCache.set(key, mapped);
+  }
   return mapped;
+}
+
+function getPlacePriorityScore(place, queryNorm) {
+  const labelLower = String(place.label || '').toLowerCase();
+  const fcode = String(place.featureCode || '').toUpperCase();
+  const pop = Number(place.population) || 0;
+  const cc = String(place.country_code || '').toUpperCase();
+
+  let score = 0;
+  if (place.placeType === 'state') score += 400;
+  else if (place.placeType === 'island') score += 180;
+  else score += 120;
+
+  if (fcode === 'PPLC') score += 350;
+  else if (fcode === 'PPLA') score += 220;
+  else if (fcode === 'PPLA2') score += 150;
+  else if (fcode.startsWith('ADM1')) score += 160;
+
+  if (queryNorm && labelLower === queryNorm) score += 140;
+  else if (queryNorm && labelLower.startsWith(queryNorm)) score += 60;
+
+  // 人口情報がない/小さい国内の同名ノイズ（例: 日本の「北京」）を大都市より下に置く
+  if (cc === 'JP' && place.placeType === 'city' && pop < 100000) {
+    score -= 500;
+  }
+
+  score += Math.min(pop / 100000, 150);
+  return score;
 }
 
 function renderExternalResults(places, seq) {
@@ -577,9 +688,47 @@ function renderExternalResults(places, seq) {
   const visitedCountries = travelData.countries || [];
   const visitedCities = travelData.cities || [];
 
+  const queryNorm = String(searchInput?.value || '').trim().toLowerCase();
+  const queryBase = normalizePlaceName(queryNorm);
+
+  const hasJpPref = places.some(
+    (p) =>
+      p.category !== 'country' &&
+      String(p.country_code || '').toUpperCase() === 'JP' &&
+      (p.placeType === 'state' || JP_PREF_RE.test(p.label || ''))
+  );
+
+  const isRelevantPlace = (p) => {
+    if (!queryBase) return true;
+    const labelLower = String(p.label || '').toLowerCase();
+    const labelNorm = normalizePlaceName(p.label);
+    const stateLower = String(p.state || '').toLowerCase();
+    const countryLower = String(p.country_name || '').toLowerCase();
+    return (
+      labelLower.includes(queryNorm) ||
+      stateLower.includes(queryNorm) ||
+      countryLower === queryNorm ||
+      (labelNorm && (labelNorm.includes(queryBase) || queryBase.includes(labelNorm)))
+    );
+  };
+
+  const filteredPlaces = places.filter((p) => {
+    if (!isRelevantPlace(p)) return false;
+    if (p.category === 'country') return true;
+    if (
+      hasJpPref &&
+      String(p.country_code || '').toUpperCase() === 'JP' &&
+      p.placeType !== 'state' &&
+      !JP_PREF_RE.test(p.label || '')
+    ) {
+      return false;
+    }
+    return true;
+  });
+
   const deduped = [];
   const seenKeys = new Set();
-  for (const place of places) {
+  for (const place of filteredPlaces) {
     if (isVisitedCountryMatch(place, visitedCountries)) continue;
     if (isVisitedCityOrIslandMatch(place, visitedCities)) continue;
     const stateKey = formatStateLabel(place.country_code, place.state).toLowerCase();
@@ -590,7 +739,9 @@ function renderExternalResults(places, seq) {
   }
 
   const externalCountries = deduped.filter((p) => p.category === 'country');
-  const externalPlaces = deduped.filter((p) => p.category !== 'country');
+  const externalPlaces = deduped
+    .filter((p) => p.category !== 'country')
+    .sort((a, b) => getPlacePriorityScore(b, queryNorm) - getPlacePriorityScore(a, queryNorm));
 
   const appendItems = (headingText, items) => {
     if (!items.length) return;
@@ -609,7 +760,7 @@ function renderExternalResults(places, seq) {
   };
 
   appendItems('未訪問（国）', externalCountries);
-  appendItems('未訪問（都市・島）', externalPlaces);
+  appendItems('未訪問（都道府県・都市・島）', externalPlaces);
 
   if (externalCountries.length > 0 || externalPlaces.length > 0) {
     searchResults.classList.remove('hidden');
@@ -623,7 +774,18 @@ document.addEventListener('click', (e) => {
   searchResults.classList.add('hidden');
 });
 
+searchInput?.addEventListener('compositionstart', () => {
+  isComposingSearch = true;
+});
+
+searchInput?.addEventListener('compositionend', () => {
+  isComposingSearch = false;
+  searchInput.dispatchEvent(new Event('input'));
+});
+
 searchInput?.addEventListener('input', () => {
+  if (isComposingSearch) return;
+
   const rawQuery = searchInput.value.trim();
   const q = rawQuery.toLowerCase();
 

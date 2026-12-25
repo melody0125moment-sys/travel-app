@@ -291,7 +291,8 @@ async function fetchNominatimSearch(query, lang, featureType = '') {
 
 async function fetchPhotonMapped(query) {
   const preferJa = hasCjk(query);
-  for (const lang of preferJa ? ['ja', 'en'] : ['en']) {
+  const langs = preferJa ? ['en', 'de', 'fr'] : ['en'];
+  for (const lang of langs) {
     try {
       const r = await fetchWithTimeout(
         `https://photon.komoot.io/api/?lang=${lang}&limit=15&q=${encodeURIComponent(query)}`,
@@ -353,24 +354,18 @@ export async function searchPlaces(rawQuery) {
 
   const collected = [];
 
-  // 1. 元のクエリで検索
+  // 1. 元のクエリで検索（日本語なら ja -> 空なら en の順でフォールバック）
   for (const query of [...new Set(queries)].slice(0, 2)) {
     try {
-      const list = await fetchNominatimSearch(query, preferJa ? 'ja,en' : 'en,ja,en', '');
+      let list = await fetchNominatimSearch(query, preferJa ? 'ja' : 'en', '');
+      if (!list.length && preferJa) {
+        list = await fetchNominatimSearch(query, 'en', '');
+      }
       if (list.length) collected.push(...list);
     } catch (_) {}
   }
 
-  // 2. 日本語クエリで英語ヒントがある場合は、英語クエリも1回混ぜて海外の主要都市を拾う
-  const enHint = JA_TO_EN_HINT[q];
-  if (preferJa && enHint) {
-    try {
-      const enList = await fetchNominatimSearch(enHint, 'en', '');
-      if (enList.length) collected.push(...enList);
-    } catch (_) {}
-  }
-
-  // 3. 広域候補が少なければ state 検索と Photon を最小限で合成
+  // 2. 広域候補が足りなければ state 検索と Photon を合成（固定辞書なし）
   const currentRanked = rankAndDedupeCandidates(collected, preferJa);
   const broadCount = currentRanked.filter((it) => {
     const t = getCandidateTier(it);
@@ -379,8 +374,12 @@ export async function searchPlaces(rawQuery) {
 
   if (broadCount < 2) {
     try {
-      const stateList = await fetchNominatimSearch(enHint || q, preferJa ? 'ja,en' : 'en', 'state');
+      const stateList = await fetchNominatimSearch(q, preferJa ? 'ja' : 'en', 'state');
       if (stateList.length) collected.push(...stateList);
+    } catch (_) {}
+    try {
+      const photonMapped = await fetchPhotonMapped(q);
+      if (photonMapped.length) collected.push(...photonMapped);
     } catch (_) {}
   }
 
