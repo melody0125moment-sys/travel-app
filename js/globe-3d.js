@@ -133,8 +133,8 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     const phi = (90 - lat) * Math.PI / 180, theta = (lng + 180) * Math.PI / 180;
     return new THREE.Vector3(-r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
   };
-  const japanCam = (dist = 390) => latLngToVec(36.2, 138.2, 1).normalize().multiplyScalar(dist);
-  camera.position.copy(japanCam(390));
+  const japanCam = (dist = 300) => latLngToVec(36.2, 138.2, 1).normalize().multiplyScalar(dist);
+camera.position.copy(japanCam(300));
 
   const labelGroup = new THREE.Group(), overlayGroup = new THREE.Group(), pinGroup = new THREE.Group(), searchGroup = new THREE.Group();
   overlayGroup.visible = false;
@@ -242,7 +242,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
         fontSize: '10px',
         fontWeight: '700',
         whiteSpace: 'nowrap',
-        transform: isMobile ? 'translateY(-220%)' : 'translateY(-135%)'
+        transform: isMobile ? 'translateY(-280%)' : 'translateY(-135%)'
       });
       el.appendChild(pill);
       searchLabel = new CSS2DObject(el);
@@ -261,16 +261,38 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
 
   function createPin(lat, lng, r, ri, ro, color, userData) {
     const pos = latLngToVec(lat, lng, GLOBE_RADIUS + 1.8);
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 12), new THREE.MeshBasicMaterial({ color })); dot.position.copy(pos); dot.userData = userData;
-    const ring = new THREE.Mesh(new THREE.RingGeometry(ri, ro, 20), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })); ring.position.copy(pos); ring.lookAt(0, 0, 0);
-    pinGroup.add(dot, ring);
-    return { dot, ring };
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 12), new THREE.MeshBasicMaterial({ color }));
+    dot.position.copy(pos);
+    dot.userData = userData;
+
+    // 見た目を変えずに当たり判定だけ広げる透明ヒット球
+    const hitMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(Math.max(r * 2.0, 1.8), 10, 10),
+  new THREE.MeshBasicMaterial({ visible: false })
+);
+    hitMesh.position.copy(pos);
+    hitMesh.userData = userData;
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(ri, ro, 20),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
+    );
+    ring.position.copy(pos);
+    ring.lookAt(0, 0, 0);
+    pinGroup.add(dot, hitMesh, ring);
+    return { dot, hitMesh, ring };
   }
 
   const updatePinVisibility = () => {
     const expand = camera.position.length() <= CITY_EXPAND_DISTANCE, focused = Boolean(activeCountryCode);
-    countryPins.forEach((p) => { p.dot.visible = p.ring.visible = !expand && !focused; });
-    cityPins.forEach((p) => { p.dot.visible = p.ring.visible = expand || (focused && String(p.countryCode || '').toUpperCase() === activeCountryCode); });
+    countryPins.forEach((p) => {
+      const v = !expand && !focused;
+      p.dot.visible = p.ring.visible = p.hitMesh.visible = v;
+    });
+    cityPins.forEach((p) => {
+      const v = expand || (focused && String(p.countryCode || '').toUpperCase() === activeCountryCode);
+      p.dot.visible = p.ring.visible = p.hitMesh.visible = v;
+    });
   };
 
   function renderPins(cities, countries = []) {
@@ -317,7 +339,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     };
   };
 
-  const focusCountry = (country, { distance = 390 } = {}) => {
+  const focusCountry = (country, { distance = 300 } = {}) => {
     const code = String(country?.country_code || '').toUpperCase();
     const list = cachedCities.filter((c) => String(c.country_code || '').toUpperCase() === code);
     if (!list.length) return;
@@ -329,12 +351,53 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     cameraAnim = { startPos: camera.position.clone(), endPos: latLngToVec(coord.lat, coord.lng, 1).normalize().multiplyScalar(finalDist), progress: 0 };
   };
 
-  const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
+  const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2(), projVec = new THREE.Vector3();
+  let pointerDownPos = null;
+
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    pointerDownPos = { x: e.clientX, y: e.clientY };
+  });
+
   renderer.domElement.addEventListener('click', (e) => {
+    if (pointerDownPos && Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 8) {
+      pointerDownPos = null;
+      return;
+    }
+    pointerDownPos = null;
+
     const vp = getViewportRect();
-    mouse.set(((e.clientX - vp.left) / vp.width) * 2 - 1, -((e.clientY - vp.top) / vp.height) * 2 + 1);
+    const clickX = e.clientX - vp.left;
+    const clickY = e.clientY - vp.top;
+    mouse.set((clickX / vp.width) * 2 - 1, -(clickY / vp.height) * 2 + 1);
     raycaster.setFromCamera(mouse, camera);
-    const hit = raycaster.intersectObjects([...countryPins, ...cityPins].filter((p) => p.dot.visible).map((p) => p.dot))[0]?.object?.userData;
+
+    const visiblePins = [...countryPins, ...cityPins].filter((p) => p.hitMesh.visible);
+    let hit = raycaster.intersectObjects(visiblePins.map((p) => p.hitMesh))[0]?.object?.userData;
+
+    // それでも外れた場合は、画面上のピン中心から一定ピクセル以内をフォールバック採用
+    if (!hit && visiblePins.length) {
+      const isMobile = window.matchMedia('(max-width: 768px)').matches || vp.height > vp.width;
+      const thresholdPx = isMobile ? 22 : 14;
+      const camDir = camera.position.clone().normalize();
+      let bestDist = thresholdPx;
+      let bestPin = null;
+
+      for (const p of visiblePins) {
+        projVec.copy(p.dot.position);
+        const worldDir = projVec.clone().normalize();
+        if (worldDir.dot(camDir) < 0.05) continue;
+        projVec.project(camera);
+        const sx = (projVec.x * 0.5 + 0.5) * vp.width;
+        const sy = (-projVec.y * 0.5 + 0.5) * vp.height;
+        const d = Math.hypot(sx - clickX, sy - clickY);
+        if (d <= bestDist) {
+          bestDist = d;
+          bestPin = p;
+        }
+      }
+      hit = bestPin?.dot?.userData || null;
+    }
+
     if (!hit) return;
     clearSearchPin();
     if (hit.kind === 'country') {
@@ -353,7 +416,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     const list = cachedCities.filter((c) => String(c.country_code || '').toUpperCase() === prev);
     const metaMap = new Map(cachedCountries.filter((c) => c?.country_code).map((c) => [String(c.country_code).toUpperCase(), c]));
     const coord = prev && list.length ? resolveCountryCoord(prev, list, metaMap) : null;
-    const endPos = coord ? latLngToVec(coord.lat, coord.lng, 1).normalize().multiplyScalar(390) : japanCam(390);
+    const endPos = coord ? latLngToVec(coord.lat, coord.lng, 1).normalize().multiplyScalar(300) : japanCam(300);
     cameraAnim = { startPos: camera.position.clone(), endPos, progress: 0 };
     onResetClick?.(prev);
   });
