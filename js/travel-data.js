@@ -4,7 +4,8 @@ export const FORCE_REFRESH_KEY = 'voyage_force_refresh';
 export const FORCE_REFRESH_CITY_KEY = 'voyage_force_refresh_city';
 export const STAY_GAP_DAYS = 7;
 
-export { GAS_API_URL } from '../config.js';
+import { GAS_API_URL as CONFIG_GAS_API_URL } from '../config.js';
+export const GAS_API_URL = CONFIG_GAS_API_URL;
 
 const BLOCKED_PHOTO_HOSTS = new Set(['images.unsplash.com']);
 const MEMORY_CACHE_TTL_MS = 15000;
