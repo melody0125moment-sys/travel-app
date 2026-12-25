@@ -296,3 +296,28 @@ body {
     font-size: 14px;
   }
 }
+
+@media (max-width: 768px) {
+  /* add / city ページは 2段目（← 地球儀へ戻る）の分だけ余白を深くする */
+  body:not(.globe-page) .add-page-wrap,
+  body:not(.globe-page) .city-page-wrap {
+    padding-top: calc(116px + env(safe-area-inset-top));
+    scroll-padding-top: calc(116px + env(safe-area-inset-top));
+  }
+
+  /* グラデーション幕は top-bar 自体の背景にするか、確実に背面へ */
+  body:not(.globe-page) .top-bar {
+    background: linear-gradient(
+      to bottom,
+      rgba(6, 13, 31, 0.96) 0%,
+      rgba(6, 13, 31, 0.85) 75%,
+      rgba(6, 13, 31, 0) 100%
+    );
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  body:not(.globe-page) .top-bar::before {
+    display: none;
+  }
+}
