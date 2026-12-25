@@ -640,18 +640,9 @@ function renderVisitTimeline(city, visits) {
     actionRow.appendChild(deleteBtn);
     body.appendChild(actionRow);
 
-    if (v.summary) {
-      const p = document.createElement('p');
-      p.className = 'meta-item';
-      p.style.margin = '0';
-      p.style.fontSize = '13px';
-      p.textContent = v.summary;
-      body.appendChild(p);
-    }
-
     if (spotGroups.length) {
       const groupsWrap = document.createElement('div');
-      groupsWrap.style.marginTop = v.summary ? '12px' : '0';
+      groupsWrap.style.marginTop = '0';
       groupsWrap.style.display = 'flex';
       groupsWrap.style.flexDirection = 'column';
       groupsWrap.style.gap = '6px';
@@ -720,6 +711,27 @@ function renderVisitTimeline(city, visits) {
         ? dedupePhotoList(city?.photos).filter((p) => !p.spot_id && !p.visit_id)
         : [];
     const unlinkedPhotos = dedupePhotoList([...baseUnlinked, ...orphanCityPhotos]);
+
+    const memoText = String(v.summary || '').trim();
+    if (memoText) {
+      const memoBox = document.createElement('div');
+      memoBox.className = 'city-visit-memo';
+      memoBox.style.marginTop = spotGroups.length ? '14px' : '0';
+      memoBox.style.marginBottom = unlinkedPhotos.length ? '12px' : '0';
+
+      const memoLabel = document.createElement('span');
+      memoLabel.className = 'city-visit-memo-label';
+      memoLabel.textContent = 'VISIT MEMO';
+
+      const memoBody = document.createElement('p');
+      memoBody.style.margin = '0';
+      memoBody.textContent = memoText;
+
+      memoBox.appendChild(memoLabel);
+      memoBox.appendChild(memoBody);
+      body.appendChild(memoBox);
+    }
+
     if (unlinkedPhotos.length) {
       const label = document.createElement('div');
       label.className = 'section-title city-unlinked-photos-title';

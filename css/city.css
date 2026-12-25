@@ -459,3 +459,42 @@
   background: rgba(127, 29, 29, 0.3);
   color: #fecaca;
 }
+
+/* 訪問メモ（都市直下・CITY PHOTOS の上）用 */
+.city-detail-page .city-visit-memo {
+  margin: 12px 0 18px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-light);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 13px;
+  line-height: 1.65;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+}
+
+.city-detail-page .city-visit-memo-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted, #94a3b8);
+}
+
+/* 上部の空きすぎ調整（既存の .add-page-wrap を上書き） */
+.city-detail-page .add-page-wrap {
+  padding-top: 64px;
+}
+
+.city-detail-page .section-title {
+  margin-top: 18px;
+  margin-bottom: 8px;
+}
+
+@media (max-width: 768px) {
+  .city-detail-page .add-page-wrap {
+    padding-top: 64px;
+  }
+}
