@@ -517,6 +517,14 @@ body.globe-page {
     overflow: hidden;
   }
 
+  .detail-panel.is-collapsed .panel-tabs,
+  .detail-panel.is-collapsed .summary-text,
+  .detail-panel.is-collapsed .city-menu-list,
+  .detail-panel.is-collapsed .photo-grid,
+  .detail-panel.is-collapsed .section-title {
+    display: none;
+  }
+
   .detail-panel.is-collapsed .panel-tabs {
     display: none;
   }
@@ -545,4 +553,9 @@ body.globe-page {
   .detail-panel.is-collapsed.is-city-view {
     max-height: 170px;
   }
+}
+
+.detail-panel.is-collapsed:not(.is-city-view) {
+  max-height: 120px;
+  overflow: hidden;
 }

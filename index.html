@@ -7,7 +7,8 @@
   <title>Voyage Globe - 旅行記録</title>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
-  <link rel="preload" as="image" href="https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-blue-marble.jpg" crossorigin />
+  <link rel="preload" as="image" href="https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-blue-marble.jpg"
+    crossorigin />
   <link rel="prefetch" as="fetch" href="https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json" crossorigin />
   <link rel="stylesheet" href="css/base.css" />
   <link rel="stylesheet" href="css/index.css" />
@@ -37,13 +38,8 @@
     </div>
   </header>
 
-  <button
-    type="button"
-    id="btn-visited-countries"
-    class="visited-count-badge"
-    aria-pressed="false"
-    title="クリックで行ったことある国を色塗り"
-  >
+  <button type="button" id="btn-visited-countries" class="visited-count-badge" aria-pressed="false"
+    title="クリックで行ったことある国を色塗り">
     <span class="visited-count-label">訪問国</span>
     <strong id="sum-country-count" class="visited-count-num">0</strong>
   </button>
@@ -118,13 +114,10 @@
         return btn;
       };
 
-      const isCityDetailView = (panel) =>
-        Boolean(
-          panel.querySelector('.back-btn, .btn-back, [data-back-to-country]') ||
-            Array.from(panel.querySelectorAll('a, button')).some((el) =>
-              el.textContent.trim().includes('を見る')
-            )
-        );
+      const isCityDetailView = (panel) => {
+  const backBtn = panel.querySelector('.back-btn, .btn-back, #btn-back-to-country, [data-back-to-country]');
+  return Boolean(backBtn && backBtn.offsetParent !== null);
+};
 
       const applyState = () => {
         const panel = getPanel();
@@ -187,6 +180,7 @@
         }).observe(panel, { childList: true, subtree: true });
       }
 
+      window.addEventListener('load', () => setTimeout(applyState, 0));
       applyState();
     })();
   </script>
