@@ -1,10 +1,10 @@
+import { GAS_API_URL as CONFIG_GAS_API_URL } from '../config.js';
+
 export const STORAGE_KEY = 'voyage_log_custom_data_v1';
 export const SHEET_CACHE_KEY = 'voyage_log_sheet_cache_v1';
 export const FORCE_REFRESH_KEY = 'voyage_force_refresh';
 export const FORCE_REFRESH_CITY_KEY = 'voyage_force_refresh_city';
 export const STAY_GAP_DAYS = 7;
-
-import { GAS_API_URL as CONFIG_GAS_API_URL } from '../config.js';
 export const GAS_API_URL = CONFIG_GAS_API_URL;
 
 const BLOCKED_PHOTO_HOSTS = new Set(['images.unsplash.com']);
