@@ -48,12 +48,27 @@ body.globe-page {
   font-size: 13px;
   cursor: pointer;
   display: flex;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+}
+
+.search-dropdown li > span {
+  flex: 0 0 auto;
+  max-width: 48%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .search-dropdown li small {
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--text-muted);
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .search-dropdown li:hover {
