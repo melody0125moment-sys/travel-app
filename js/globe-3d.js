@@ -26,6 +26,113 @@ const dnEn = typeof Intl?.DisplayNames === 'function' ? new Intl.DisplayNames(['
 const dnJa = typeof Intl?.DisplayNames === 'function' ? new Intl.DisplayNames(['ja'], { type: 'region' }) : null;
 const normName = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, ' ').trim();
 
+// world-atlas の英語名／別名からカタカナ・日本語国名へ寄せる辞書
+const COUNTRY_NAME_JA_MAP = new Map([
+  ['united states of america', 'アメリカ'],
+  ['united states', 'アメリカ'],
+  ['united kingdom', 'イギリス'],
+  ['japan', '日本'],
+  ['canada', 'カナダ'],
+  ['australia', 'オーストラリア'],
+  ['new zealand', 'ニュージーランド'],
+  ['france', 'フランス'],
+  ['germany', 'ドイツ'],
+  ['italy', 'イタリア'],
+  ['spain', 'スペイン'],
+  ['portugal', 'ポルトガル'],
+  ['netherlands', 'オランダ'],
+  ['belgium', 'ベルギー'],
+  ['switzerland', 'スイス'],
+  ['austria', 'オーストリア'],
+  ['sweden', 'スウェーデン'],
+  ['norway', 'ノルウェー'],
+  ['denmark', 'デンマーク'],
+  ['finland', 'フィンランド'],
+  ['iceland', 'アイスランド'],
+  ['ireland', 'アイルランド'],
+  ['poland', 'ポーランド'],
+  ['czechia', 'チェコ'],
+  ['czech rep.', 'チェコ'],
+  ['greece', 'ギリシャ'],
+  ['turkey', 'トルコ'],
+  ['türkiye', 'トルコ'],
+  ['russia', 'ロシア'],
+  ['russian federation', 'ロシア'],
+  ['ukraine', 'ウクライナ'],
+  ['china', '中国'],
+  ['taiwan', '台湾'],
+  ['south korea', '韓国'],
+  ['korea', '韓国'],
+  ['north korea', '北朝鮮'],
+  ['mongolia', 'モンゴル'],
+  ['hong kong', '香港'],
+  ['thailand', 'タイ'],
+  ['vietnam', 'ベトナム'],
+  ['malaysia', 'マレーシア'],
+  ['singapore', 'シンガポール'],
+  ['indonesia', 'インドネシア'],
+  ['philippines', 'フィリピン'],
+  ['india', 'インド'],
+  ['sri lanka', 'スリランカ'],
+  ['nepal', 'ネパール'],
+  ['cambodia', 'カンボジア'],
+  ['laos', 'ラオス'],
+  ['myanmar', 'ミャンマー'],
+  ['uae', 'アラブ首長国連邦'],
+  ['united arab emirates', 'アラブ首長国連邦'],
+  ['saudi arabia', 'サウジアラビア'],
+  ['israel', 'イスラエル'],
+  ['jordan', 'ヨルダン'],
+  ['egypt', 'エジプト'],
+  ['morocco', 'モロッコ'],
+  ['south africa', '南アフリカ'],
+  ['kenya', 'ケニア'],
+  ['tanzania', 'タンザニア'],
+  ['ethiopia', 'エチオピア'],
+  ['brazil', 'ブラジル'],
+  ['argentina', 'アルゼンチン'],
+  ['chile', 'チリ'],
+  ['peru', 'ペルー'],
+  ['colombia', 'コロンビア'],
+  ['mexico', 'メキシコ'],
+  ['cuba', 'キューバ'],
+  ['fiji', 'フィジー'],
+  ['papua new guinea', 'パプアニューギニア'],
+  ['antarctica', '南極'],
+  ['greenland', 'グリーンランド']
+]);
+
+function resolveCountryNameJa(feature, cachedCountries = []) {
+  const rawName = String(feature?.properties?.name || '').trim();
+  if (!rawName) return '';
+
+  const norm = normName(rawName);
+  const matched = cachedCountries.find(
+    (c) =>
+      normName(c?.country_name_en) === norm ||
+      normName(c?.country_name) === norm
+  );
+  if (matched?.country_name) {
+    return String(matched.country_name).trim();
+  }
+
+  const iso2 = String(
+    feature?.properties?.['ISO3166-1-Alpha-2'] ||
+    feature?.properties?.iso_a2 ||
+    ''
+  ).trim().toUpperCase();
+  if (iso2 && iso2 !== '-99' && dnJa) {
+    const byCode = dnJa.of(iso2);
+    if (byCode && byCode !== iso2) return byCode;
+  }
+
+  if (COUNTRY_NAME_JA_MAP.has(norm)) {
+    return COUNTRY_NAME_JA_MAP.get(norm);
+  }
+
+  return rawName;
+}
+
 function hasCityVisitsForPin(city) {
   if (!city) return false;
   if (Array.isArray(city.visits)) return city.visits.length > 0;
@@ -63,6 +170,34 @@ function blobToTex(blob, loader, srgb = false) {
       (e) => { URL.revokeObjectURL(u); reject(e); }
     );
   });
+}
+
+function pointInRing(lng, lat, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1];
+    const xj = ring[j][0], yj = ring[j][1];
+    const intersect = ((yi > lat) !== (yj > lat)) && (lng < ((xj - xi) * (lat - yi)) / ((yj - yi) || 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function findCountryFeatureAt(geo, lat, lng) {
+  if (!geo?.features) return null;
+  for (const f of geo.features) {
+    const g = f?.geometry;
+    if (!g) continue;
+    const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+    for (const poly of polys) {
+      const outer = poly?.[0];
+      if (!outer || outer.length < 3) continue;
+      if (!pointInRing(lng, lat, outer)) continue;
+      const inHole = poly.slice(1).some((hole) => hole?.length >= 3 && pointInRing(lng, lat, hole));
+      if (!inHole) return f;
+    }
+  }
+  return null;
 }
 
 export function createGlobe({ container, onPinSelect, onCountrySelect, onResetClick }) {
@@ -142,6 +277,14 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
   const latLngToVec = (lat, lng, r = GLOBE_RADIUS) => {
     const phi = (90 - lat) * Math.PI / 180, theta = (lng + 180) * Math.PI / 180;
     return new THREE.Vector3(-r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
+  };
+  const vecToLatLng = (vec) => {
+    const n = vec.clone().normalize();
+    const lat = 90 - (Math.acos(THREE.MathUtils.clamp(n.y, -1, 1)) * 180) / Math.PI;
+    let lng = (Math.atan2(n.z, -n.x) * 180) / Math.PI - 180;
+    if (lng < -180) lng += 360;
+    if (lng > 180) lng -= 360;
+    return { lat, lng };
   };
   const japanCam = (dist = 300) => latLngToVec(36.2, 138.2, 1).normalize().multiplyScalar(dist);
   camera.position.copy(japanCam(300));
@@ -489,14 +632,50 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
       hit = bestPin?.dot?.userData || null;
     }
 
-    if (!hit) return;
-    clearSearchPin();
-    if (hit.kind === 'country') {
-      const code = hit.countryCode ? String(hit.countryCode).toUpperCase() : null;
-      const countryObj = cachedCountries.find((c) => String(c.country_code || '').toUpperCase() === code) || { country_code: code };
-      focusCountry(countryObj); (onCountrySelect ? onCountrySelect(countryObj, hit.city) : onPinSelect?.(hit.city));
-    } else if (hit.city) {
-      setActiveCountry(hit.city.country_code); activeCityKey = hit.kind === 'city' ? cityKey(hit.city) : null; onPinSelect?.(hit.city);
+    if (hit) {
+      clearSearchPin();
+      if (hit.kind === 'country') {
+        const code = hit.countryCode ? String(hit.countryCode).toUpperCase() : null;
+        const countryObj = cachedCountries.find((c) => String(c.country_code || '').toUpperCase() === code) || { country_code: code };
+        focusCountry(countryObj); (onCountrySelect ? onCountrySelect(countryObj, hit.city) : onPinSelect?.(hit.city));
+      } else if (hit.city) {
+        setActiveCountry(hit.city.country_code); activeCityKey = hit.kind === 'city' ? cityKey(hit.city) : null; onPinSelect?.(hit.city);
+      }
+      return;
+    }
+
+    // 未登録エリアをクリックしたときもオレンジピンを建てる
+    const earthHit = raycaster.intersectObject(earthMesh, false)[0];
+    if (!earthHit?.point) return;
+
+    const localPoint = globeGroup.worldToLocal(earthHit.point.clone());
+    const { lat, lng } = vecToLatLng(localPoint);
+    const feature = findCountryFeatureAt(cachedGeo, lat, lng);
+    const featureNameEn = String(feature?.properties?.name || '').trim();
+    const featureNameJa = feature ? resolveCountryNameJa(feature, cachedCountries) : '';
+    const center = feature?.geometry ? featureCenter(feature.geometry) : null;
+    const pinLat = center?.lat ?? lat;
+    const pinLng = center?.lng ?? lng;
+    const label = featureNameJa || featureNameEn || `${lat.toFixed(1)}, ${lng.toFixed(1)}`;
+
+    activeCityKey = null;
+    setSearchPin({ lat: pinLat, lng: pinLng, label });
+
+    if (featureNameEn && onCountrySelect) {
+      const matchedCountry = cachedCountries.find(
+        (c) => normName(c?.country_name_en) === normName(featureNameEn) || normName(c?.country_name) === normName(featureNameJa)
+      );
+      onCountrySelect(
+        matchedCountry || {
+          country_code: '',
+          country_name: featureNameJa || featureNameEn,
+          country_name_en: featureNameEn,
+          lat: pinLat,
+          lng: pinLng,
+          isUnvisited: true
+        },
+        null
+      );
     }
   });
 
