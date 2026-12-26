@@ -26,108 +26,59 @@ const dnEn = typeof Intl?.DisplayNames === 'function' ? new Intl.DisplayNames(['
 const dnJa = typeof Intl?.DisplayNames === 'function' ? new Intl.DisplayNames(['ja'], { type: 'region' }) : null;
 const normName = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, ' ').trim();
 
-// world-atlas の英語名／別名からカタカナ・日本語国名へ寄せる辞書
-const COUNTRY_NAME_JA_MAP = new Map([
-  ['united states of america', 'アメリカ'],
-  ['united states', 'アメリカ'],
-  ['united kingdom', 'イギリス'],
-  ['japan', '日本'],
-  ['canada', 'カナダ'],
-  ['australia', 'オーストラリア'],
-  ['new zealand', 'ニュージーランド'],
-  ['france', 'フランス'],
-  ['germany', 'ドイツ'],
-  ['italy', 'イタリア'],
-  ['spain', 'スペイン'],
-  ['portugal', 'ポルトガル'],
-  ['netherlands', 'オランダ'],
-  ['belgium', 'ベルギー'],
-  ['switzerland', 'スイス'],
-  ['austria', 'オーストリア'],
-  ['sweden', 'スウェーデン'],
-  ['norway', 'ノルウェー'],
-  ['denmark', 'デンマーク'],
-  ['finland', 'フィンランド'],
-  ['iceland', 'アイスランド'],
-  ['ireland', 'アイルランド'],
-  ['poland', 'ポーランド'],
-  ['czechia', 'チェコ'],
-  ['czech rep.', 'チェコ'],
-  ['greece', 'ギリシャ'],
-  ['turkey', 'トルコ'],
-  ['türkiye', 'トルコ'],
-  ['russia', 'ロシア'],
-  ['russian federation', 'ロシア'],
-  ['ukraine', 'ウクライナ'],
-  ['china', '中国'],
-  ['taiwan', '台湾'],
-  ['south korea', '韓国'],
-  ['korea', '韓国'],
-  ['north korea', '北朝鮮'],
-  ['mongolia', 'モンゴル'],
-  ['hong kong', '香港'],
-  ['thailand', 'タイ'],
-  ['vietnam', 'ベトナム'],
-  ['malaysia', 'マレーシア'],
-  ['singapore', 'シンガポール'],
-  ['indonesia', 'インドネシア'],
-  ['philippines', 'フィリピン'],
-  ['india', 'インド'],
-  ['sri lanka', 'スリランカ'],
-  ['nepal', 'ネパール'],
-  ['cambodia', 'カンボジア'],
-  ['laos', 'ラオス'],
-  ['myanmar', 'ミャンマー'],
-  ['uae', 'アラブ首長国連邦'],
-  ['united arab emirates', 'アラブ首長国連邦'],
-  ['saudi arabia', 'サウジアラビア'],
-  ['israel', 'イスラエル'],
-  ['jordan', 'ヨルダン'],
-  ['egypt', 'エジプト'],
-  ['morocco', 'モロッコ'],
-  ['south africa', '南アフリカ'],
-  ['kenya', 'ケニア'],
-  ['tanzania', 'タンザニア'],
-  ['ethiopia', 'エチオピア'],
-  ['brazil', 'ブラジル'],
-  ['argentina', 'アルゼンチン'],
-  ['chile', 'チリ'],
-  ['peru', 'ペルー'],
-  ['colombia', 'コロンビア'],
-  ['mexico', 'メキシコ'],
-  ['cuba', 'キューバ'],
-  ['fiji', 'フィジー'],
-  ['papua new guinea', 'パプアニューギニア'],
-  ['antarctica', '南極'],
-  ['greenland', 'グリーンランド']
-]);
+const ISO_NUMERIC_TO_ALPHA2 = {
+  '004': 'AF', '008': 'AL', '010': 'AQ', '012': 'DZ', '020': 'AD', '024': 'AO', '031': 'AZ', '032': 'AR',
+  '036': 'AU', '040': 'AT', '044': 'BS', '048': 'BH', '050': 'BD', '051': 'AM', '056': 'BE', '060': 'BM',
+  '064': 'BT', '068': 'BO', '070': 'BA', '072': 'BW', '076': 'BR', '084': 'BZ', '090': 'SB', '096': 'BN',
+  '100': 'BG', '104': 'MM', '108': 'BI', '112': 'BY', '116': 'KH', '120': 'CM', '124': 'CA', '140': 'CF',
+  '144': 'LK', '148': 'TD', '152': 'CL', '156': 'CN', '158': 'TW', '170': 'CO', '174': 'KM', '178': 'CG',
+  '180': 'CD', '184': 'CK', '188': 'CR', '191': 'HR', '192': 'CU', '196': 'CY', '203': 'CZ', '204': 'BJ',
+  '208': 'DK', '214': 'DO', '218': 'EC', '222': 'SV', '226': 'GQ', '231': 'ET', '232': 'ER', '233': 'EE',
+  '242': 'FJ', '246': 'FI', '250': 'FR', '260': 'TF', '262': 'DJ', '266': 'GA', '268': 'GE', '270': 'GM',
+  '275': 'PS', '276': 'DE', '288': 'GH', '300': 'GR', '304': 'GL', '308': 'GD', '316': 'GU', '320': 'GT',
+  '324': 'GN', '328': 'GY', '332': 'HT', '340': 'HN', '344': 'HK', '348': 'HU', '352': 'IS', '356': 'IN',
+  '360': 'ID', '364': 'IR', '368': 'IQ', '372': 'IE', '376': 'IL', '380': 'IT', '384': 'CI', '388': 'JM',
+  '392': 'JP', '398': 'KZ', '400': 'JO', '404': 'KE', '408': 'KP', '410': 'KR', '414': 'KW', '417': 'KG',
+  '418': 'LA', '422': 'LB', '426': 'LS', '428': 'LV', '430': 'LR', '434': 'LY', '440': 'LT', '442': 'LU',
+  '450': 'MG', '454': 'MW', '458': 'MY', '462': 'MV', '466': 'ML', '478': 'MR', '480': 'MU', '484': 'MX',
+  '496': 'MN', '498': 'MD', '499': 'ME', '504': 'MA', '508': 'MZ', '512': 'OM', '516': 'NA', '524': 'NP',
+  '528': 'NL', '540': 'NC', '548': 'VU', '554': 'NZ', '558': 'NI', '562': 'NE', '566': 'NG', '578': 'NO',
+  '586': 'PK', '591': 'PA', '598': 'PG', '600': 'PY', '604': 'PE', '608': 'PH', '616': 'PL', '620': 'PT',
+  '624': 'GW', '630': 'PR', '634': 'QA', '642': 'RO', '643': 'RU', '646': 'RW', '682': 'SA', '686': 'SN',
+  '688': 'RS', '694': 'SL', '702': 'SG', '703': 'SK', '704': 'VN', '705': 'SI', '706': 'SO', '710': 'ZA',
+  '716': 'ZW', '724': 'ES', '728': 'SS', '729': 'SD', '740': 'SR', '748': 'SZ', '752': 'SE', '756': 'CH',
+  '760': 'SY', '762': 'TJ', '764': 'TH', '768': 'TG', '780': 'TT', '784': 'AE', '788': 'TN', '792': 'TR',
+  '795': 'TM', '800': 'UG', '804': 'UA', '807': 'MK', '818': 'EG', '826': 'GB', '834': 'TZ', '840': 'US',
+  '854': 'BF', '858': 'UY', '860': 'UZ', '862': 'VE', '887': 'YE', '894': 'ZM'
+};
 
 function resolveCountryNameJa(feature, cachedCountries = []) {
   const rawName = String(feature?.properties?.name || '').trim();
-  if (!rawName) return '';
-
   const norm = normName(rawName);
+
   const matched = cachedCountries.find(
     (c) =>
-      normName(c?.country_name_en) === norm ||
-      normName(c?.country_name) === norm
+      (norm && normName(c?.country_name_en) === norm) ||
+      (norm && normName(c?.country_name) === norm)
   );
   if (matched?.country_name) {
     return String(matched.country_name).trim();
   }
 
-  const iso2 = String(
-    feature?.properties?.['ISO3166-1-Alpha-2'] ||
-    feature?.properties?.iso_a2 ||
-    ''
-  ).trim().toUpperCase();
-  if (iso2 && iso2 !== '-99' && dnJa) {
-    const byCode = dnJa.of(iso2);
-    if (byCode && byCode !== iso2) return byCode;
-  }
+  const numId = String(feature?.id ?? '').padStart(3, '0');
+  const alpha2 =
+    String(
+      feature?.properties?.['ISO3166-1-Alpha-2'] ||
+      feature?.properties?.iso_a2 ||
+      ISO_NUMERIC_TO_ALPHA2[numId] ||
+      ''
+    )
+      .trim()
+      .toUpperCase();
 
-  if (COUNTRY_NAME_JA_MAP.has(norm)) {
-    return COUNTRY_NAME_JA_MAP.get(norm);
+  if (alpha2 && alpha2 !== '-99' && dnJa) {
+    const ja = dnJa.of(alpha2);
+    if (ja && ja !== alpha2) return ja;
   }
 
   return rawName;
@@ -363,13 +314,35 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
       opacity: 0.85
     });
 
+    const pushSubdividedTri = (pos, a2, b2, c2, depth = 0) => {
+      const span = Math.max(
+        Math.abs(a2.x - b2.x), Math.abs(a2.y - b2.y),
+        Math.abs(b2.x - c2.x), Math.abs(b2.y - c2.y),
+        Math.abs(c2.x - a2.x), Math.abs(c2.y - a2.y)
+      );
+      if (depth < 3 && span > 8) {
+        const ab = new THREE.Vector2((a2.x + b2.x) * 0.5, (a2.y + b2.y) * 0.5);
+        const bc = new THREE.Vector2((b2.x + c2.x) * 0.5, (b2.y + c2.y) * 0.5);
+        const ca = new THREE.Vector2((c2.x + a2.x) * 0.5, (c2.y + a2.y) * 0.5);
+        pushSubdividedTri(pos, a2, ab, ca, depth + 1);
+        pushSubdividedTri(pos, b2, bc, ab, depth + 1);
+        pushSubdividedTri(pos, c2, ca, bc, depth + 1);
+        pushSubdividedTri(pos, ab, bc, ca, depth + 1);
+        return;
+      }
+      [a2, b2, c2].forEach((p) => {
+        const v = latLngToVec(p.y, p.x, GLOBE_RADIUS + 0.65);
+        pos.push(v.x, v.y, v.z);
+      });
+    };
+
     geo.features.forEach((f) => {
       const visited = isVisitedFeature(f, names);
       const c = featureCenter(f.geometry);
       if (f.properties?.name && c) {
         const el = document.createElement('div');
         el.className = `country-label ${visited ? 'is-visited' : ''}`;
-        el.textContent = f.properties.name;
+        el.textContent = resolveCountryNameJa(f, data?.countries || []);
         const obj = new CSS2DObject(el);
         obj.position.copy(latLngToVec(c.lat, c.lng, GLOBE_RADIUS + 2.4));
         labelGroup.add(obj);
@@ -389,7 +362,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
         if (!outer || outer.length < 3) return;
         const line = new THREE.LineLoop(
           new THREE.BufferGeometry().setFromPoints(
-            outer.map(([lng, lat]) => latLngToVec(lat, lng, GLOBE_RADIUS + 0.55))
+            outer.map(([lng, lat]) => latLngToVec(lat, lng, GLOBE_RADIUS + 0.95))
           ),
           lineMat
         );
@@ -404,11 +377,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
           for (const [a, b, cIdx] of tris) {
             const [pa, pb, pc] = [pts[a], pts[b], pts[cIdx]];
             if (!pa || !pb || !pc) continue;
-            [
-              latLngToVec(pa.y, pa.x, GLOBE_RADIUS + 0.35),
-              latLngToVec(pb.y, pb.x, GLOBE_RADIUS + 0.35),
-              latLngToVec(pc.y, pc.x, GLOBE_RADIUS + 0.35)
-            ].forEach((v) => pos.push(v.x, v.y, v.z));
+            pushSubdividedTri(pos, pa, pb, pc, 0);
           }
           if (pos.length) {
             const g = new THREE.BufferGeometry();
