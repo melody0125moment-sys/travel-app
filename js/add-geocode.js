@@ -168,15 +168,10 @@ const getQueryMatchBoost = (item, query = '') => {
     .map((v) => normalizeDiacritics(v).toLowerCase())
     .filter(Boolean);
 
-  let boost = 0;
-  if (names.some((n) => n === qNorm)) boost += 55;
-  else if (names.some((n) => n.startsWith(qNorm))) boost += 38;
-  else if (names.some((n) => n.includes(qNorm))) boost += 18;
-
-  if (/飛び地|\benclave\b/i.test(`${item?.name || ''} ${item?.display_name || ''}`)) {
-    boost -= 45;
-  }
-  return boost;
+  if (names.some((n) => n === qNorm)) return 55;
+  if (names.some((n) => n.startsWith(qNorm))) return 38;
+  if (names.some((n) => n.includes(qNorm))) return 18;
+  return 0;
 };
 
 const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {

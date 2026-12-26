@@ -24,7 +24,8 @@ const SPOT_TYPE_LABELS = {
   landmark: '観光スポット',
   restaurant: 'レストラン',
   cafe: 'カフェ',
-  goods: '雑貨'
+  goods: '雑貨',
+  other: 'その他'
 };
 
 const PHOTO_CHUNK_SIZE = 15;
@@ -90,9 +91,6 @@ function showPhotoLimitModal(message) {
     title.style.display = 'flex';
     title.style.alignItems = 'center';
     title.style.gap = '8px';
-    title.innerHTML =
-      '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>' +
-      '<span>追加できる枚数を超えています</span>';
 
     const desc = document.createElement('p');
     desc.id = 'photo-limit-modal-desc';
@@ -124,7 +122,11 @@ function showPhotoLimitModal(message) {
 
   const titleEl = document.getElementById('photo-limit-modal-title');
   const descEl = document.getElementById('photo-limit-modal-desc');
-  if (titleEl) titleEl.textContent = '！追加できる枚数を超えています';
+  if (titleEl) {
+    titleEl.innerHTML =
+      '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>' +
+      '<span>追加できる枚数を超えています</span>';
+  }
   if (descEl) descEl.textContent = message;
   backdrop.style.display = 'flex';
 }
@@ -208,9 +210,9 @@ async function appendFilesWithLimit(files, spotId = '') {
 
   if (currentCount + fileList.length > limit) {
     const msg = isSpot
-      ? `！追加できる枚数は${limit}枚までです（現在${currentCount}枚・あと${remaining}枚まで追加できます）`
-      : `！追加できる枚数は${limit}枚までです（現在${currentCount}枚・あと${remaining}枚まで追加できます）`;
-    setStatus(msg, true);
+      ? `追加できる枚数は${limit}枚までです。（現在${currentCount}枚・あと${remaining}枚まで追加できます）`
+      : `追加できる枚数は${limit}枚までです。（現在${currentCount}枚・あと${remaining}枚まで追加できます）`;
+    setStatus(`！${msg}`, true);
     showPhotoLimitModal(msg);
     return;
   }
@@ -229,8 +231,8 @@ function renderMediaAll() {
     onFilesSelected: (files, spotId) => {
       const current = countPhotosForScope(spotId);
       if (current >= SPOT_PHOTO_LIMIT) {
-        const msg = `！追加できる枚数は${SPOT_PHOTO_LIMIT}枚までです`;
-        setStatus(msg, true);
+        const msg = `追加できる枚数は${SPOT_PHOTO_LIMIT}枚までです`;
+        setStatus(`！${msg}`, true);
         showPhotoLimitModal(msg);
         return;
       }
@@ -458,32 +460,6 @@ const regionDisplayJa =
 const regionDisplayEn =
   typeof Intl?.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
 
-function sanitizeGeocodeItem(item) {
-  if (!item || typeof item !== 'object') return item;
-  const next = { ...item };
-  const stripEnclave = (str) =>
-    String(str || '')
-      .replace(/\s*[（(]?\s*飛び地\s*[）)]?/g, '')
-      .replace(/\s*\benclave\b/gi, '')
-      .trim();
-
-  if (next.name) {
-    next.name = stripEnclave(next.name) || next.name;
-  }
-  if (next.display_name) {
-    next.display_name = stripEnclave(next.display_name);
-  }
-  if (next.address && typeof next.address === 'object') {
-    next.address = { ...next.address };
-    Object.keys(next.address).forEach((k) => {
-      if (typeof next.address[k] === 'string') {
-        next.address[k] = stripEnclave(next.address[k]);
-      }
-    });
-  }
-  return next;
-}
-
 function fixAppliedFormFields(targetForm, item) {
   if (!targetForm) return;
   const ccRaw =
@@ -495,8 +471,6 @@ function fixAppliedFormFields(targetForm, item) {
 
   const countryNameInput = targetForm.querySelector('[name="country_name"]');
   const countryNameEnInput = targetForm.querySelector('[name="country_name_en"]');
-  const cityNameInput = targetForm.querySelector('[name="city_name"]');
-  const cityNameEnInput = targetForm.querySelector('[name="city_name_en"]');
 
   const isInvalidCountry = (val) => {
     const s = String(val || '').trim();
@@ -510,12 +484,6 @@ function fixAppliedFormFields(targetForm, item) {
   if (countryNameEnInput && isInvalidCountry(countryNameEnInput.value) && cc) {
     countryNameEnInput.value = regionDisplayEn?.of(cc) || cc;
   }
-  if (cityNameInput) {
-    cityNameInput.value = cityNameInput.value.replace(/\s*[（(]?\s*飛び地\s*[）)]?/g, '').trim();
-  }
-  if (cityNameEnInput) {
-    cityNameEnInput.value = cityNameEnInput.value.replace(/\s*\benclave\b/gi, '').trim();
-  }
 }
 
 function renderGeocodeCandidates(items) {
@@ -523,31 +491,25 @@ function renderGeocodeCandidates(items) {
   if (!wrap) return;
   wrap.innerHTML = '';
 
-  const filteredItems = (Array.isArray(items) ? items : []).filter((item) => {
-    const raw = `${item?.name || ''} ${item?.display_name || ''}`;
-    return !/飛び地|\benclave\b/i.test(raw);
-  });
-  const displayItems = filteredItems.length ? filteredItems : Array.isArray(items) ? items : [];
-
-  if (!displayItems.length) {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) {
     wrap.innerHTML = '<span class="hint">候補が見つかりませんでした。英語名や国名を足すか手入力してください。</span>';
     return;
   }
 
   const badgeText = { island: '島', spot: '名所', city: '都市' };
 
-  displayItems.forEach((item) => {
-    const safeItem = sanitizeGeocodeItem(item);
-    const kind = classifyPlaceType(safeItem);
+  list.forEach((item) => {
+    const kind = classifyPlaceType(item);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn-ghost';
-    const shortLabel = (safeItem.display_name || '').split(',').slice(0, 3).join(', ');
+    const shortLabel = (item.display_name || '').split(',').slice(0, 3).join(', ');
     btn.textContent = `[${badgeText[kind]}] ${shortLabel}`;
     btn.onclick = async () => {
-      await applyCandidateToForm(form, safeItem);
-      fixAppliedFormFields(form, safeItem);
-      setStatus(`「${safeItem.name || shortLabel}」を反映したよ`);
+      await applyCandidateToForm(form, item);
+      fixAppliedFormFields(form, item);
+      setStatus(`「${item.name || shortLabel}」を反映したよ`);
     };
     wrap.appendChild(btn);
   });
@@ -574,7 +536,7 @@ document.getElementById('btn-add-spot')?.addEventListener('click', () => {
   if (window.__VOYAGE_EDIT_CONTEXT__?.mode === 'edit') return;
   const selectEl = document.getElementById('spot_type');
   const type = selectEl?.value || 'landmark';
-  const typeLabel = selectEl?.selectedOptions?.[0]?.textContent?.trim() || type;
+  const typeLabel = selectEl?.selectedOptions?.[0]?.textContent?.trim() || SPOT_TYPE_LABELS[type] || type;
   const spotInput = document.getElementById('spot_name');
   const name = spotInput?.value.trim();
   if (!name) return;
@@ -595,8 +557,8 @@ document.getElementById('btn-add-spot')?.addEventListener('click', () => {
 document.getElementById('btn-add-photo')?.addEventListener('click', () => {
   const current = countPhotosForScope('');
   if (current >= CITY_PHOTO_LIMIT) {
-    const msg = `！追加できる枚数は${CITY_PHOTO_LIMIT}枚までです`;
-    setStatus(msg, true);
+    const msg = `追加できる枚数は${CITY_PHOTO_LIMIT}枚までです`;
+    setStatus(`！${msg}`, true);
     showPhotoLimitModal(msg);
     return;
   }
