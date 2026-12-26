@@ -150,7 +150,36 @@ export function formatCandidateLabel(item, preferJa = true) {
   return parts.filter(Boolean).join(', ');
 }
 
-const rankAndDedupeCandidates = (list, preferJa = true) => {
+const getQueryMatchBoost = (item, query = '') => {
+  const qNorm = normalizeDiacritics(query).toLowerCase();
+  if (!qNorm) return 0;
+
+  const addr = item?.address || {};
+  const nd = item?.namedetails || {};
+  const names = [
+    item?.name,
+    nd['name:ja'],
+    nd['name:en'],
+    addr.state,
+    addr.province,
+    addr.region,
+    item?.display_name
+  ]
+    .map((v) => normalizeDiacritics(v).toLowerCase())
+    .filter(Boolean);
+
+  let boost = 0;
+  if (names.some((n) => n === qNorm)) boost += 55;
+  else if (names.some((n) => n.startsWith(qNorm))) boost += 38;
+  else if (names.some((n) => n.includes(qNorm))) boost += 18;
+
+  if (/飛び地|\benclave\b/i.test(`${item?.name || ''} ${item?.display_name || ''}`)) {
+    boost -= 45;
+  }
+  return boost;
+};
+
+const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {
   if (!Array.isArray(list) || !list.length) return [];
 
   const scored = list.map((item) => {
@@ -163,6 +192,7 @@ const rankAndDedupeCandidates = (list, preferJa = true) => {
     const labelPreview = formatCandidateLabel(item, preferJa);
     const hasJa = hasCjk(labelPreview) || hasCjk(item?.namedetails?.['name:ja']) || hasCjk(item?.name);
     const imp = Number.isFinite(Number(item?.importance)) ? Number(item.importance) : 0;
+    const matchBoost = getQueryMatchBoost(item, query);
 
     let score = 0;
     if (tier === 'region') score += 90;
@@ -174,10 +204,11 @@ const rankAndDedupeCandidates = (list, preferJa = true) => {
     if (cls === 'boundary' || cls === 'place') score += 20;
     if (tier === 'region' && (addr.state || addr.province || addr.region)) score += 15;
     score += imp * 45;
+    score += matchBoost;
     if (isFacility) score -= 250;
     if (isNoise) score -= 200;
 
-    return { item, score, tier, isNoise, isFacility, hasJa, imp };
+    return { item, score, tier, isNoise, isFacility, hasJa, imp, matchBoost };
   });
 
   const nonFacility = scored.filter((x) => !x.isFacility && !x.isNoise);
@@ -192,7 +223,7 @@ const rankAndDedupeCandidates = (list, preferJa = true) => {
 
   const seen = new Set();
   const out = [];
-  for (const { item, tier } of pool) {
+  for (const { item, tier, score } of pool) {
     const addr = item?.address || {};
     const cc = String(addr.country_code || '').toUpperCase();
     const label = formatCandidateLabel(item, preferJa);
@@ -203,23 +234,25 @@ const rankAndDedupeCandidates = (list, preferJa = true) => {
     if (seen.has(key)) continue;
     seen.add(key);
 
-    out.push({ ...item, display_name: label });
+    out.push({ ...item, display_name: label, _rankScore: score });
     if (out.length >= 6) break;
   }
 
-  const tierOrder = { region: 0, city: 1, other: 2 };
   out.sort((a, b) => {
+    const scoreDiff = (Number(b?._rankScore) || 0) - (Number(a?._rankScore) || 0);
+    if (Math.abs(scoreDiff) >= 12) return scoreDiff;
+
+    const tierOrder = { region: 0, city: 1, other: 2 };
     const ta = tierOrder[getCandidateTier(a)] ?? 9;
     const tb = tierOrder[getCandidateTier(b)] ?? 9;
     if (ta !== tb) return ta - tb;
-    const impDiff = (Number(b?.importance) || 0) - (Number(a?.importance) || 0);
-    if (Math.abs(impDiff) >= 0.15) return impDiff;
+
     if (preferJa) {
       const jaA = hasCjk(a?.display_name) ? 0 : 1;
       const jaB = hasCjk(b?.display_name) ? 0 : 1;
       if (jaA !== jaB) return jaA - jaB;
     }
-    return impDiff;
+    return (Number(b?.importance) || 0) - (Number(a?.importance) || 0);
   });
 
   return out;
@@ -335,10 +368,13 @@ export async function searchPlaces(rawQuery) {
     queries.push(`${q.replace(/(諸島|列島)$/, '')}島`, q.replace(/(諸島|列島)$/, ''));
   }
   if (/島$/.test(q) && q.length > 1) queries.push(q.replace(/島$/, ''));
+  if (preferJa && !/[都道府県]$/.test(q) && q.length >= 2) {
+    queries.push(`${q}県`, `${q}府`, `${q}都`);
+  }
 
   const collected = [];
 
-  for (const query of [...new Set(queries)].slice(0, 2)) {
+  for (const query of [...new Set(queries)].slice(0, 3)) {
     try {
       let list = await fetchNominatimSearch(query, preferJa ? 'ja' : 'en', '');
       if (!list.length && preferJa) {
@@ -348,7 +384,7 @@ export async function searchPlaces(rawQuery) {
     } catch (_) {}
   }
 
-  const currentRanked = rankAndDedupeCandidates(collected, preferJa);
+  const currentRanked = rankAndDedupeCandidates(collected, preferJa, q);
   const broadCount = currentRanked.filter((it) => {
     const t = getCandidateTier(it);
     return t === 'region' || t === 'city';
@@ -356,7 +392,11 @@ export async function searchPlaces(rawQuery) {
 
   if (broadCount < 2) {
     try {
-      const stateList = await fetchNominatimSearch(q, preferJa ? 'ja' : 'en', 'state');
+      const stateList = await fetchNominatimSearch(
+        preferJa && !/[都道府県]$/.test(q) ? `${q}県` : q,
+        preferJa ? 'ja' : 'en',
+        'state'
+      );
       if (stateList.length) collected.push(...stateList);
     } catch (_) {}
     try {
@@ -372,7 +412,7 @@ export async function searchPlaces(rawQuery) {
     } catch (_) {}
   }
 
-  const ranked = rankAndDedupeCandidates(collected, preferJa);
+  const ranked = rankAndDedupeCandidates(collected, preferJa, q);
   if (ranked.length) {
     searchCache.set(cacheKey, ranked);
     return ranked;

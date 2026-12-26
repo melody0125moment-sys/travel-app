@@ -83,16 +83,16 @@ function showPhotoLimitModal(message) {
     dialog.style.gap = '14px';
 
     const title = document.createElement('div');
-title.id = 'photo-limit-modal-title';
-title.style.fontSize = '16px';
-title.style.fontWeight = '700';
-title.style.color = '#fda4af';
-title.style.display = 'flex';
-title.style.alignItems = 'center';
-title.style.gap = '8px';
-title.innerHTML =
-  '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>' +
-  '<span>追加できる枚数を超えています</span>';
+    title.id = 'photo-limit-modal-title';
+    title.style.fontSize = '16px';
+    title.style.fontWeight = '700';
+    title.style.color = '#fda4af';
+    title.style.display = 'flex';
+    title.style.alignItems = 'center';
+    title.style.gap = '8px';
+    title.innerHTML =
+      '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>' +
+      '<span>追加できる枚数を超えています</span>';
 
     const desc = document.createElement('p');
     desc.id = 'photo-limit-modal-desc';
@@ -453,28 +453,101 @@ function initCompanionsUI() {
   parent.appendChild(chips);
 }
 
+const regionDisplayJa =
+  typeof Intl?.DisplayNames === 'function' ? new Intl.DisplayNames(['ja'], { type: 'region' }) : null;
+const regionDisplayEn =
+  typeof Intl?.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
+
+function sanitizeGeocodeItem(item) {
+  if (!item || typeof item !== 'object') return item;
+  const next = { ...item };
+  const stripEnclave = (str) =>
+    String(str || '')
+      .replace(/\s*[（(]?\s*飛び地\s*[）)]?/g, '')
+      .replace(/\s*\benclave\b/gi, '')
+      .trim();
+
+  if (next.name) {
+    next.name = stripEnclave(next.name) || next.name;
+  }
+  if (next.display_name) {
+    next.display_name = stripEnclave(next.display_name);
+  }
+  if (next.address && typeof next.address === 'object') {
+    next.address = { ...next.address };
+    Object.keys(next.address).forEach((k) => {
+      if (typeof next.address[k] === 'string') {
+        next.address[k] = stripEnclave(next.address[k]);
+      }
+    });
+  }
+  return next;
+}
+
+function fixAppliedFormFields(targetForm, item) {
+  if (!targetForm) return;
+  const ccRaw =
+    targetForm.querySelector('[name="country_code"]')?.value ||
+    item?.address?.country_code ||
+    item?.country_code ||
+    '';
+  const cc = String(ccRaw).trim().toUpperCase();
+
+  const countryNameInput = targetForm.querySelector('[name="country_name"]');
+  const countryNameEnInput = targetForm.querySelector('[name="country_name_en"]');
+  const cityNameInput = targetForm.querySelector('[name="city_name"]');
+  const cityNameEnInput = targetForm.querySelector('[name="city_name_en"]');
+
+  const isInvalidCountry = (val) => {
+    const s = String(val || '').trim();
+    if (!s) return true;
+    return /(?:線|道路|国道|県道|府道|市道|通り|バイパス|高速)$/.test(s);
+  };
+
+  if (countryNameInput && isInvalidCountry(countryNameInput.value) && cc) {
+    countryNameInput.value = regionDisplayJa?.of(cc) || cc;
+  }
+  if (countryNameEnInput && isInvalidCountry(countryNameEnInput.value) && cc) {
+    countryNameEnInput.value = regionDisplayEn?.of(cc) || cc;
+  }
+  if (cityNameInput) {
+    cityNameInput.value = cityNameInput.value.replace(/\s*[（(]?\s*飛び地\s*[）)]?/g, '').trim();
+  }
+  if (cityNameEnInput) {
+    cityNameEnInput.value = cityNameEnInput.value.replace(/\s*\benclave\b/gi, '').trim();
+  }
+}
+
 function renderGeocodeCandidates(items) {
   const wrap = document.getElementById('geocode-candidates');
   if (!wrap) return;
   wrap.innerHTML = '';
 
-  if (!items.length) {
+  const filteredItems = (Array.isArray(items) ? items : []).filter((item) => {
+    const raw = `${item?.name || ''} ${item?.display_name || ''}`;
+    return !/飛び地|\benclave\b/i.test(raw);
+  });
+  const displayItems = filteredItems.length ? filteredItems : Array.isArray(items) ? items : [];
+
+  if (!displayItems.length) {
     wrap.innerHTML = '<span class="hint">候補が見つかりませんでした。英語名や国名を足すか手入力してください。</span>';
     return;
   }
 
   const badgeText = { island: '島', spot: '名所', city: '都市' };
 
-  items.forEach((item) => {
-    const kind = classifyPlaceType(item);
+  displayItems.forEach((item) => {
+    const safeItem = sanitizeGeocodeItem(item);
+    const kind = classifyPlaceType(safeItem);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn-ghost';
-    const shortLabel = (item.display_name || '').split(',').slice(0, 3).join(', ');
+    const shortLabel = (safeItem.display_name || '').split(',').slice(0, 3).join(', ');
     btn.textContent = `[${badgeText[kind]}] ${shortLabel}`;
-    btn.onclick = () => {
-      void applyCandidateToForm(form, item);
-      setStatus(`「${item.name || shortLabel}」を反映したよ`);
+    btn.onclick = async () => {
+      await applyCandidateToForm(form, safeItem);
+      fixAppliedFormFields(form, safeItem);
+      setStatus(`「${safeItem.name || shortLabel}」を反映したよ`);
     };
     wrap.appendChild(btn);
   });
