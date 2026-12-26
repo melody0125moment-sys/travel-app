@@ -136,7 +136,6 @@ const globe = createGlobe({
     const initialCity =
       countryCity ||
       (travelData.cities || []).find((c) => String(c.country_code || '').toUpperCase() === 'JP') ||
-      travelData.cities?.[0] ||
       buildFallbackCity(nextCountryCode, countryMeta);
 
     const dataForPanel = buildDataWithCountryFallback(travelData, nextCountryCode);
@@ -989,16 +988,18 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
     ? (travelData.cities || []).find((c) => getCityDedupKey(c) === activeCityKey)
     : null;
   const preferredCode = activeCountryCode || 'JP';
+  const hasPreferredCities = (travelData.cities || []).some(
+    (c) => String(c.country_code || '').toUpperCase() === preferredCode
+  );
   const initialCity =
     matchedCity ||
-    (travelData.cities || []).find(
-      (c) => String(c.country_code || '').toUpperCase() === preferredCode
-    ) ||
-    (travelData.cities || []).find((c) => String(c.country_code || '').toUpperCase() === 'JP') ||
-    travelData.cities?.[0] ||
-    buildFallbackCity(preferredCode);
+    (hasPreferredCities
+      ? (travelData.cities || []).find(
+          (c) => String(c.country_code || '').toUpperCase() === preferredCode
+        )
+      : buildFallbackCity(preferredCode, countryByCode.get(preferredCode)));
 
-  const nextCountryCode = String(initialCity?.country_code || preferredCode || 'JP').toUpperCase();
+  const nextCountryCode = preferredCode;
   activeCountryCode = nextCountryCode;
   globe.setActiveCountry?.(nextCountryCode);
   const shouldHighlight = panelMode === 'city' && Boolean(matchedCity);
