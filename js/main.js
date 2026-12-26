@@ -5,12 +5,22 @@ import { createPanel } from './side-panel-common.js';
 import { findJpPrefectureMatches } from './jp-prefectures.js';
 
 let travelData = { countries: [], cities: [] };
+let countryByCode = new Map();
 let activeCityKey = null;
 let activeExternalCity = null;
 let activeCountryCode = 'JP';
 let panelMode = 'country'; // 'country' | 'city' | 'external'
 let earthAssetsStarted = false;
 let visitedHighlightMode = false;
+
+function rebuildCountryIndex(data) {
+  const map = new Map();
+  for (const c of data?.countries || []) {
+    const code = String(c?.country_code || '').toUpperCase();
+    if (code && !map.has(code)) map.set(code, c);
+  }
+  countryByCode = map;
+}
 
 function formatDisplayCityName(city) {
   const cc = String(city?.country_code || '').toUpperCase();
@@ -122,9 +132,7 @@ const globe = createGlobe({
       (c) => String(c.country_code || '').toUpperCase() === nextCountryCode
     );
     const countryMeta =
-      (travelData.countries || []).find(
-        (c) => String(c.country_code || '').toUpperCase() === nextCountryCode
-      ) || buildFallbackCountry(nextCountryCode);
+      countryByCode.get(nextCountryCode) || buildFallbackCountry(nextCountryCode);
     const initialCity =
       countryCity ||
       (travelData.cities || []).find((c) => String(c.country_code || '').toUpperCase() === 'JP') ||
@@ -206,38 +214,6 @@ let searchTimer = null;
 let searchSeq = 0;
 let searchAbort = null;
 let isComposingSearch = false;
-
-const regionDisplayJa =
-  typeof Intl?.DisplayNames === 'function'
-    ? new Intl.DisplayNames(['ja'], { type: 'region' })
-    : null;
-
-const REGION_CODES = (() => {
-  if (!regionDisplayJa) return [];
-  const codes = [];
-  for (let a = 65; a <= 90; a++) {
-    for (let b = 65; b <= 90; b++) {
-      const code = String.fromCharCode(a, b);
-      const name = regionDisplayJa.of(code);
-      if (name && name !== code) codes.push({ code, name });
-    }
-  }
-  return codes;
-})();
-
-function findMatchingRegionCodes(query) {
-  const q = String(query || '').trim().toLowerCase();
-  if (!q) return [];
-  const hits = [];
-  for (const item of REGION_CODES) {
-    const ja = item.name.toLowerCase();
-    const code = item.code.toLowerCase();
-    if (ja === q || ja.startsWith(q) || code === q) {
-      hits.push(item);
-    }
-  }
-  return hits.slice(0, 3);
-}
 
 const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
 
@@ -332,9 +308,7 @@ function focusExternalPlace(place) {
   globe.setSearchPin?.({ lat: place.lat, lng: place.lng, label: displayName });
   globe.focusCity(virtualCity);
 
-  const matchedCountry = (travelData.countries || []).find(
-    (c) => c.country_code && c.country_code === place.country_code
-  );
+  const matchedCountry = countryByCode.get(String(place.country_code || '').toUpperCase());
   const dataForPanel = matchedCountry
     ? travelData
     : {
@@ -569,19 +543,30 @@ function mapOpenMeteoResult(item, fallbackQuery) {
   };
 }
 
+function fetchWithTimeout(url, signal, timeoutMs = 1800) {
+  const ac = new AbortController();
+  const onAbort = () => ac.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  return fetch(url, { signal: ac.signal, headers: { Accept: 'application/json' } })
+    .catch(() => null)
+    .finally(() => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    });
+}
+
 async function fetchNominatimQuery(q, signal) {
   const nomUrl =
-    `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6` +
+    `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5` +
     `&accept-language=ja,en&q=${encodeURIComponent(q)}`;
-  const nomRes = await fetch(nomUrl, { signal, headers: { Accept: 'application/json' } }).catch(
-    () => null
-  );
+  const nomRes = await fetchWithTimeout(nomUrl, signal, 1600);
   if (!nomRes?.ok) return [];
   const rows = await nomRes.json().catch(() => []);
   return Array.isArray(rows) ? rows : [];
 }
 
-async function fetchExternalPlaces(query, signal) {
+async function fetchExternalPlaces(query, signal, onPartialResult) {
   const trimmed = query.trim();
   const key = trimmed.toLowerCase();
   if (geocodeCache.has(key)) return geocodeCache.get(key);
@@ -597,9 +582,7 @@ async function fetchExternalPlaces(query, signal) {
   const url =
     `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(trimmed)}` +
     `&count=12&language=ja&format=json`;
-  const res = await fetch(url, { signal, headers: { Accept: 'application/json' } }).catch(
-    () => null
-  );
+  const res = await fetchWithTimeout(url, signal, 1800);
   if (res?.ok) {
     const json = await res.json().catch(() => null);
     const results = Array.isArray(json?.results) ? json.results : [];
@@ -607,11 +590,18 @@ async function fetchExternalPlaces(query, signal) {
       const converted = mapOpenMeteoResult(item, trimmed);
       if (converted) mapped.push(converted);
     }
+    if (mapped.length > 0 && typeof onPartialResult === 'function') {
+      onPartialResult(mapped.slice());
+    }
   }
 
+  const hasJpPrefAlready = mapped.some(
+    (p) => String(p.country_code || '').toUpperCase() === 'JP' && p.placeType === 'state'
+  );
   const hasAdminSuffix = /(都|道|府|県|市|区|町|村|島)$/.test(trimmed);
   const isAsciiWord = /^[a-zA-Z\s-]+$/.test(trimmed);
   const shouldTryJpSuffixes =
+    !hasJpPrefAlready &&
     !isAsciiWord &&
     !hasAdminSuffix &&
     trimmed.length >= 2 &&
@@ -636,14 +626,14 @@ async function fetchExternalPlaces(query, signal) {
         }
       }
     }
-    if (!foundJpPref) {
+    if (!foundJpPref && mapped.length === 0) {
       const baseRows = await fetchNominatimQuery(trimmed, signal);
       for (const r of baseRows) {
         const converted = mapNominatimRow(r, trimmed);
         if (converted) mapped.push(converted);
       }
     }
-  } else {
+  } else if (mapped.length === 0) {
     const nomQueries = [trimmed];
     if (isAsciiWord && !/\b(prefecture|province|state)\b/i.test(trimmed)) {
       nomQueries.push(`${trimmed} prefecture`);
@@ -749,14 +739,16 @@ function renderExternalResults(places, seq) {
     deduped.push(place);
   }
 
-  const externalCountries = deduped.filter((p) => p.category === 'country');
+  const externalCountries = deduped.filter((p) => p.category === 'country').slice(0, 5);
   const externalPlaces = deduped
     .filter((p) => p.category !== 'country')
-    .sort((a, b) => getPlacePriorityScore(b, queryNorm) - getPlacePriorityScore(a, queryNorm));
+    .sort((a, b) => getPlacePriorityScore(b, queryNorm) - getPlacePriorityScore(a, queryNorm))
+    .slice(0, 10);
 
   const appendItems = (headingText, items) => {
     if (!items.length) return;
     appendSearchGroupHeading(headingText, 'search-external-heading');
+    const frag = document.createDocumentFragment();
     items.forEach((place) => {
       const li = document.createElement('li');
       li.className = 'search-external-item';
@@ -767,8 +759,9 @@ function renderExternalResults(places, seq) {
         searchResults.classList.add('hidden');
         focusExternalPlace({ ...place, label: displayLabel });
       };
-      searchResults.appendChild(li);
+      frag.appendChild(li);
     });
+    searchResults.appendChild(frag);
   };
 
   appendItems('未訪問（国）', externalCountries);
@@ -824,9 +817,7 @@ searchInput?.addEventListener('input', () => {
   });
 
   const cityMatches = (travelData.cities || []).filter((city) => {
-    const country = (travelData.countries || []).find(
-      (c) => c.country_code === city.country_code
-    );
+    const country = countryByCode.get(String(city.country_code || '').toUpperCase());
     return (
       (city.city_name || '').toLowerCase().includes(q) ||
       (city.city_name_en || '').toLowerCase().includes(q) ||
@@ -849,6 +840,7 @@ searchInput?.addEventListener('input', () => {
 
   if (countryMatches.length > 0) {
     appendSearchGroupHeading('訪問済み（国）');
+    const frag = document.createDocumentFragment();
     countryMatches.forEach((country) => {
       const li = document.createElement('li');
       const subLabel = [country.country_name_en, country.region].filter(Boolean).join(' · ');
@@ -858,16 +850,16 @@ searchInput?.addEventListener('input', () => {
         searchResults.classList.add('hidden');
         selectCountry(country);
       };
-      searchResults.appendChild(li);
+      frag.appendChild(li);
     });
+    searchResults.appendChild(frag);
   }
 
   if (uniqueCityMatches.length > 0) {
     appendSearchGroupHeading('訪問済み（都市・島）');
+    const frag = document.createDocumentFragment();
     uniqueCityMatches.forEach((city) => {
-      const country = (travelData.countries || []).find(
-        (c) => c.country_code === city.country_code
-      );
+      const country = countryByCode.get(String(city.country_code || '').toUpperCase());
       const typeLabel = detectPlaceKind(city) === 'island' ? '島' : '都市';
       const stateLabel = formatStateLabel(city.country_code, city.state);
       const enLabel = [city.city_name_en, stateLabel, country?.country_name_en, typeLabel]
@@ -881,25 +873,33 @@ searchInput?.addEventListener('input', () => {
         searchResults.classList.add('hidden');
         selectCity(city, true, true);
       };
-      searchResults.appendChild(li);
+      frag.appendChild(li);
     });
+    searchResults.appendChild(frag);
   }
 
   searchResults.classList.toggle('hidden', countryMatches.length === 0 && uniqueCityMatches.length === 0);
 
   if (rawQuery.length >= 2) {
+    const cacheKey = rawQuery.toLowerCase();
+    if (geocodeCache.has(cacheKey)) {
+      renderExternalResults(geocodeCache.get(cacheKey), currentSeq);
+      return;
+    }
     const controller = new AbortController();
     searchAbort = controller;
     searchTimer = setTimeout(async () => {
       try {
-        const externalPlaces = await fetchExternalPlaces(rawQuery, controller.signal);
+        const externalPlaces = await fetchExternalPlaces(rawQuery, controller.signal, (partial) => {
+          renderExternalResults(partial, currentSeq);
+        });
         renderExternalResults(externalPlaces, currentSeq);
       } catch (err) {
         if (err?.name !== 'AbortError') {
           console.warn('地名検索フォールバック失敗:', err);
         }
       }
-    }, 350);
+    }, 140);
   }
 });
 
@@ -945,6 +945,7 @@ function clearReturnQueryParams() {
 
 function applyTravelData(nextData, { isBackground = false } = {}) {
   travelData = nextData || { countries: [], cities: [] };
+  rebuildCountryIndex(travelData);
   updateVisitedCountryBadge(travelData);
   globe.renderPins(travelData.cities || [], travelData.countries || []);
 
