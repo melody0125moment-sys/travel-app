@@ -59,23 +59,12 @@ const NOISE_TYPES = new Set([
 const REGION_LEVEL_TYPES = new Set(['state', 'province', 'region']);
 const CITY_LEVEL_TYPES = new Set(['city', 'town', 'village', 'municipality', 'island']);
 
-const EN_TO_JA_PLACE = {
-  'kyoto prefecture': '京都府',
-  'kyoto': '京都市',
-  'tokyo': '東京都',
-  'osaka prefecture': '大阪府',
-  'osaka': '大阪市',
-  'hokkaido': '北海道',
-  'okinawa prefecture': '沖縄県',
-  'new york': 'ニューヨーク',
-  'bangkok': 'バンコク',
-  'cairns': 'ケアンズ',
-  'queensland': 'クイーンズランド州'
+const sanitizeStateName = (val) => {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  if (isFacilityLikeName(s) || STREET_OR_BLOCK_RE.test(s)) return '';
+  return s;
 };
-
-const JA_TO_EN_HINT = Object.fromEntries(
-  Object.entries(EN_TO_JA_PLACE).map(([en, ja]) => [ja, en])
-);
 
 const getCandidateTier = (item) => {
   const type = String(item?.type || item?.addresstype || '').toLowerCase();
@@ -133,13 +122,11 @@ export function formatCandidateLabel(item, preferJa = true) {
   const tier = getCandidateTier(item);
 
   const rawName = String(item?.name || '').trim();
-  const normRaw = normalizeDiacritics(rawName).toLowerCase();
   const nameJa =
     nd['name:ja']?.trim() ||
     (hasCjk(item?.label) ? String(item.label).trim() : '') ||
     (hasCjk(rawName) ? rawName : '') ||
-    (hasCjk(addr.state) ? String(addr.state).trim() : '') ||
-    (preferJa ? EN_TO_JA_PLACE[normRaw] || '' : '');
+    (hasCjk(addr.state) ? String(addr.state).trim() : '');
 
   const nameEn = normalizeDiacritics(
     nd['name:en']?.trim() || rawName || String(item?.display_name || '').split(',')[0] || ''
@@ -147,11 +134,8 @@ export function formatCandidateLabel(item, preferJa = true) {
 
   const countryJa = getIntlRegionName(cc, ['ja']) || COUNTRY_NAME_JA[cc] || addr.country || '';
   const countryEn = getIntlRegionName(cc, ['en']) || COUNTRY_NAME_EN[cc] || addr.country || '';
-  const normState = normalizeDiacritics(addr.state || '').toLowerCase();
-  const stateJa =
-    (hasCjk(addr.state) ? String(addr.state).trim() : '') ||
-    (preferJa ? EN_TO_JA_PLACE[normState] || '' : '');
-  const stateEn = normalizeDiacritics(addr.state || '');
+  const stateJa = hasCjk(addr.state) ? sanitizeStateName(addr.state) : '';
+  const stateEn = normalizeDiacritics(sanitizeStateName(addr.state || ''));
 
   const primary = preferJa ? nameJa || nameEn : nameEn || nameJa;
   const parts = [primary];
@@ -189,7 +173,6 @@ const rankAndDedupeCandidates = (list, preferJa = true) => {
     if (preferJa && hasJa) score += 25;
     if (cls === 'boundary' || cls === 'place') score += 20;
     if (tier === 'region' && (addr.state || addr.province || addr.region)) score += 15;
-    // 世界的な重要度（首都・主要都市）を国内の同表記マイナー地名より優先しやすくする
     score += imp * 45;
     if (isFacility) score -= 250;
     if (isNoise) score -= 200;
@@ -355,7 +338,6 @@ export async function searchPlaces(rawQuery) {
 
   const collected = [];
 
-  // 1. 元のクエリで検索（日本語なら ja -> 空なら en の順でフォールバック）
   for (const query of [...new Set(queries)].slice(0, 2)) {
     try {
       let list = await fetchNominatimSearch(query, preferJa ? 'ja' : 'en', '');
@@ -366,7 +348,6 @@ export async function searchPlaces(rawQuery) {
     } catch (_) {}
   }
 
-  // 2. 広域候補が足りなければ state 検索と Photon を合成（固定辞書なし）
   const currentRanked = rankAndDedupeCandidates(collected, preferJa);
   const broadCount = currentRanked.filter((it) => {
     const t = getCandidateTier(it);
@@ -384,10 +365,9 @@ export async function searchPlaces(rawQuery) {
     } catch (_) {}
   }
 
-  const enHint = JA_TO_EN_HINT[q] || '';
   if (collected.length < 3) {
     try {
-      const photonMapped = await fetchPhotonMapped(enHint || q);
+      const photonMapped = await fetchPhotonMapped(q);
       if (photonMapped.length) collected.push(...photonMapped);
     } catch (_) {}
   }
@@ -407,7 +387,6 @@ export async function applyCandidateToForm(form, item) {
   const placeType = classifyPlaceType(item);
   const rawQuery = String(document.getElementById('geocode_query')?.value || '').trim();
   const rawItemName = String(item?.name || '').trim();
-  const normNameKey = normalizeDiacritics(rawItemName || rawQuery).toLowerCase();
 
   const ndJa = String(item?.namedetails?.['name:ja'] || '').trim();
   const labelJa = hasCjk(item?.label) ? String(item.label).trim() : '';
@@ -418,7 +397,6 @@ export async function applyCandidateToForm(form, item) {
     labelJa ||
     (hasCjk(rawItemName) ? rawItemName : '') ||
     addrStateJa ||
-    EN_TO_JA_PLACE[normNameKey] ||
     (hasCjk(rawQuery) ? rawQuery : '') ||
     '';
 
@@ -452,11 +430,10 @@ export async function applyCandidateToForm(form, item) {
     COUNTRY_NAME_JA[cc] ||
     cc;
 
-  const stateEn = normalizeDiacritics(
-    String(enAddr.state || enAddr.region || revEn?.namedetails?.['name:en'] || '').trim()
-  );
-  const rawStateJa = String(jaAddr.state || jaAddr.region || addr.state || '').trim();
-  const stateJa = hasCjk(rawStateJa) ? rawStateJa : '';
+  const rawStateEn = enAddr.state || enAddr.province || enAddr.region || '';
+  const stateEn = normalizeDiacritics(sanitizeStateName(rawStateEn));
+  const rawStateJa = jaAddr.state || jaAddr.province || jaAddr.region || addr.state || '';
+  const stateJa = hasCjk(rawStateJa) ? sanitizeStateName(rawStateJa) : '';
 
   if (!hasCjk(nameJa)) {
     const revJaName = String(jaNd['name:ja'] || '').trim();
@@ -469,7 +446,6 @@ export async function applyCandidateToForm(form, item) {
     nameJa =
       (hasCjk(revJaName) ? revJaName : '') ||
       (hasCjk(revJaPlace) ? String(revJaPlace).trim() : '') ||
-      EN_TO_JA_PLACE[normalizeDiacritics(nameEn).toLowerCase()] ||
       rawItemName;
   }
 
@@ -606,14 +582,16 @@ export function initQueryPrefill(form, geocodeInput) {
           enCityEl.value = normalizeDiacritics(fallbackCityEn);
         }
       }
-      const revStateEn = normalizeDiacritics(String(enAddr.state || enAddr.region || '').trim());
+      const revStateEn = normalizeDiacritics(
+        sanitizeStateName(enAddr.state || enAddr.province || enAddr.region || '')
+      );
       if (stateEnEl && !stateEnEl.value && revStateEn) {
         stateEnEl.value = revStateEn;
         form.dataset.stateEn = revStateEn;
       }
-      const revStateJa = String(
-        jaAddr.state || jaAddr.region || revJa?.namedetails?.['state:ja'] || ''
-      ).trim();
+      const revStateJa = sanitizeStateName(
+        jaAddr.state || jaAddr.province || jaAddr.region || revJa?.namedetails?.['state:ja'] || ''
+      );
       if (stateEl && !stateEl.value && hasCjk(revStateJa)) {
         stateEl.value = revStateJa;
         form.dataset.state = revStateJa;

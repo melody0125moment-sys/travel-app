@@ -5,6 +5,15 @@ import {
   hideStatCards, isIslandPlace, renderTimelineSection, setPhotosSectionVisible, setVisitHelpMessage
 } from './side-panel-common.js';
 
+function hasCityVisits(city) {
+  if (!city) return false;
+  if (Array.isArray(city.visits)) return city.visits.length > 0;
+  if (city.visit_count !== undefined && city.visit_count !== null && city.visit_count !== '') {
+    return Number(city.visit_count) > 0;
+  }
+  return Boolean(city.visit_dates || city.companions);
+}
+
 function setVisitedCitiesSectionVisible(visible, countryCities = []) {
   const listEl = document.getElementById('country-city-list');
   if (!listEl) return;
@@ -89,12 +98,14 @@ export function renderCountryPanel({
 
   if (memoEl) { memoEl.textContent = ''; memoEl.style.display = 'none'; }
 
-  setVisitedCitiesSectionVisible(true, countryCities);
+  const visibleCities = (Array.isArray(countryCities) ? countryCities : []).filter(hasCityVisits);
+
+  setVisitedCitiesSectionVisible(visibleCities.length > 0, visibleCities);
   setPhotosSectionVisible(false);
-  renderCityMenu(countryCities, highlightCity ? city : null, { buildCityDetailUrl, onSelectCity });
+  renderCityMenu(visibleCities, highlightCity ? city : null, { buildCityDetailUrl, onSelectCity });
   renderTimelineSection({
     titleText: 'VISITED TIMELINES',
-    visits: getSortedCountryVisits(countryCities),
+    visits: getSortedCountryVisits(visibleCities),
     showCityName: true,
     buildVisitUrl: buildVisitDetailUrl,
     addUrl: buildAddCountryUrl ? buildAddCountryUrl(country) : '',

@@ -1,4 +1,4 @@
-import { loadTravelData, getCityDedupKey } from './travel-data.js';
+import { loadTravelData, getCityDedupKey, clearTravelDataMemoryCache } from './travel-data.js';
 import { initLightbox } from './photo-viewer.js';
 import { openDeleteModal, bindDeleteActions } from './city-delete.js';
 
@@ -1009,13 +1009,20 @@ function bindCityActions() {
       currentVisits = currentVisits.filter((v, i) =>
         typeof targetIndex === 'number' ? v._originalIndex !== targetIndex : i !== target.displayIndex
       );
-      currentCity.visits = currentVisits;
+      if (currentCity) {
+        currentCity.visits = currentVisits;
+      }
+      clearTravelDataMemoryCache();
+      try {
+        sessionStorage.setItem('voyage_force_refresh', '1');
+      } catch (_) {}
       lastRenderedSignature = '';
       document.getElementById('city-visits').textContent = `${currentVisits.length}回`;
       document.getElementById('city-photo-count').textContent = `${countUniqueCityPhotos(currentCity, currentVisits)}枚`;
       renderVisitTimeline(currentCity, currentVisits);
     },
     onCityDeleted: () => {
+      clearTravelDataMemoryCache();
       try {
         sessionStorage.setItem('voyage_force_refresh', '1');
       } catch (_) {}
@@ -1198,6 +1205,7 @@ window.addEventListener('pageshow', () => {
   if (refreshAbortController) return;
   isSyncingData = true;
   setTimelineSyncStatus('読み込み中...', 'loading');
+  clearTravelDataMemoryCache();
   void loadTravelData('../data.json', {
     forceRefresh: true
   }).then((latestData) => {

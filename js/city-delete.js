@@ -11,24 +11,77 @@ export function getApiEndpoint() {
   ).trim();
 }
 
-export async function requestDelete(target, currentCity) {
+function collectPhotoIdentifiers(photos) {
+  const urls = [];
+  const ids = [];
+  const seenUrls = new Set();
+  const seenIds = new Set();
+
+  (Array.isArray(photos) ? photos : []).forEach((p) => {
+    if (!p) return;
+    if (typeof p === 'string') {
+      const u = p.trim();
+      if (u && !seenUrls.has(u)) {
+        seenUrls.add(u);
+        urls.push(u);
+      }
+      return;
+    }
+    const u = String(p.url || '').trim();
+    const id = String(p.photo_id || p.id || '').trim();
+    if (u && !seenUrls.has(u)) {
+      seenUrls.add(u);
+      urls.push(u);
+    }
+    if (id && !seenIds.has(id)) {
+      seenIds.add(id);
+      ids.push(id);
+    }
+  });
+
+  return { urls, ids };
+}
+
+export async function requestDelete(target, currentCity, extra = {}) {
   const endpoint = getApiEndpoint();
   const isVisit = target?.type === 'visit';
+
+  const targetPhotos = isVisit
+    ? target?.visit?.photos || []
+    : [
+        ...(currentCity?.photos || []),
+        ...(currentCity?.visits || []).flatMap((v) => v?.photos || []),
+        ...(currentCity?.spots || []).flatMap((s) => s?.photos || [])
+      ];
+  const collected = collectPhotoIdentifiers(targetPhotos);
+  const extraPhotos = collectPhotoIdentifiers(extra?.deletedPhotos || []);
+
+  const deletedPhotoUrls = [...new Set([...collected.urls, ...extraPhotos.urls])];
+  const deletedPhotoIds = [...new Set([...collected.ids, ...extraPhotos.ids])];
+
   const payload = isVisit
     ? {
         action: 'deleteVisit',
         city_id: currentCity?.city_id || '',
         city_key: getCityDedupKey(currentCity || {}),
         visit_id: target.visit?.visit_id || target.visit?.id || '',
-        visit_index: target.visit?._originalIndex ?? target.displayIndex
+        visit_index: target.visit?._originalIndex ?? target.displayIndex,
+        deleted_photo_urls: deletedPhotoUrls,
+        deleted_photo_ids: deletedPhotoIds
       }
     : {
         action: 'deleteCity',
         city_id: currentCity?.city_id || '',
         city_key: getCityDedupKey(currentCity || {}),
         country_code: currentCity?.country_code || '',
-        city_name: currentCity?.city_name || ''
+        city_name: currentCity?.city_name || '',
+        deleted_photo_urls: deletedPhotoUrls,
+        deleted_photo_ids: deletedPhotoIds
       };
+
+  if (!isVisit && !payload.city_id && !payload.city_key && !payload.city_name) {
+    throw new Error('削除対象の都市情報が取得できませんでした（city_id 未設定）。');
+  }
 
   if (!endpoint) {
     throw new Error('削除APIのURLが設定されていません。GAS側のエンドポイントを接続してください。');
@@ -48,6 +101,7 @@ export async function requestDelete(target, currentCity) {
   if (data && data.ok === false) {
     throw new Error(data.error || '削除処理に失敗しました。');
   }
+  return data;
 }
 
 export function openDeleteModal(target, { currentCity, onSelectTarget }) {

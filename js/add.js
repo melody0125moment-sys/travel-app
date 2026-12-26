@@ -27,6 +27,10 @@ const SPOT_TYPE_LABELS = {
   goods: '雑貨'
 };
 
+const PHOTO_CHUNK_SIZE = 15;
+const CITY_PHOTO_LIMIT = 30;
+const SPOT_PHOTO_LIMIT = 10;
+
 const state = {
   spots: [],
   photos: [],
@@ -44,6 +48,85 @@ function setStatus(text, isError = false) {
   if (!statusMsg) return;
   statusMsg.textContent = text;
   statusMsg.style.color = isError ? '#fda4af' : '#bae6fd';
+}
+
+function showPhotoLimitModal(message) {
+  if (typeof document === 'undefined') return;
+
+  let backdrop = document.getElementById('photo-limit-modal');
+  if (!backdrop) {
+    backdrop = document.createElement('div');
+    backdrop.id = 'photo-limit-modal';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.style.position = 'fixed';
+    backdrop.style.inset = '0';
+    backdrop.style.zIndex = '10000';
+    backdrop.style.display = 'flex';
+    backdrop.style.alignItems = 'center';
+    backdrop.style.justifyContent = 'center';
+    backdrop.style.padding = '20px';
+    backdrop.style.background = 'rgba(2, 6, 23, 0.72)';
+    backdrop.style.backdropFilter = 'blur(4px)';
+
+    const dialog = document.createElement('div');
+    dialog.style.width = '100%';
+    dialog.style.maxWidth = '380px';
+    dialog.style.padding = '22px';
+    dialog.style.borderRadius = '16px';
+    dialog.style.background = '#0f172a';
+    dialog.style.border = '1px solid rgba(148, 163, 184, 0.28)';
+    dialog.style.boxShadow = '0 20px 50px rgba(0, 0, 0, 0.45)';
+    dialog.style.color = '#f8fafc';
+    dialog.style.display = 'flex';
+    dialog.style.flexDirection = 'column';
+    dialog.style.gap = '14px';
+
+    const title = document.createElement('div');
+title.id = 'photo-limit-modal-title';
+title.style.fontSize = '16px';
+title.style.fontWeight = '700';
+title.style.color = '#fda4af';
+title.style.display = 'flex';
+title.style.alignItems = 'center';
+title.style.gap = '8px';
+title.innerHTML =
+  '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>' +
+  '<span>追加できる枚数を超えています</span>';
+
+    const desc = document.createElement('p');
+    desc.id = 'photo-limit-modal-desc';
+    desc.style.margin = '0';
+    desc.style.fontSize = '14px';
+    desc.style.lineHeight = '1.6';
+    desc.style.color = '#e2e8f0';
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'btn-primary';
+    okBtn.textContent = 'OK';
+    okBtn.style.alignSelf = 'flex-end';
+    okBtn.style.minWidth = '88px';
+    okBtn.onclick = () => {
+      backdrop.style.display = 'none';
+    };
+
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) backdrop.style.display = 'none';
+    });
+
+    dialog.appendChild(title);
+    dialog.appendChild(desc);
+    dialog.appendChild(okBtn);
+    backdrop.appendChild(dialog);
+    (document.body || document.documentElement).appendChild(backdrop);
+  }
+
+  const titleEl = document.getElementById('photo-limit-modal-title');
+  const descEl = document.getElementById('photo-limit-modal-desc');
+  if (titleEl) titleEl.textContent = '！追加できる枚数を超えています';
+  if (descEl) descEl.textContent = message;
+  backdrop.style.display = 'flex';
 }
 
 function getCityDedupKey(city) {
@@ -74,12 +157,84 @@ function getSpotTypeLabel(spot) {
   return spot.type_label || SPOT_TYPE_LABELS[spot.type] || spot.type;
 }
 
+function countPhotosForScope(spotId = '') {
+  const normalizedScope = String(spotId || '');
+  const editCtx = window.__VOYAGE_EDIT_CONTEXT__ || null;
+  const isEdit = Boolean(editCtx && editCtx.mode === 'edit');
+  const deletedUrls = editCtx?.deletedPhotoUrls || null;
+
+  const stateCount = state.photos.filter((p) => String(p?.spot_id || '') === normalizedScope).length;
+
+  if (!isEdit) {
+    return stateCount;
+  }
+
+  if (normalizedScope) {
+    const spotObj = (editCtx.spots || []).find((s) => String(s?.spot_id || '') === normalizedScope);
+    const existingSpotPhotos = (spotObj?.photos || []).filter(
+      (p) => p?.url && !deletedUrls?.has(p.url)
+    );
+    const stateIds = new Set(
+      state.photos
+        .filter((p) => String(p?.spot_id || '') === normalizedScope)
+        .map((p) => p?.photo_id)
+        .filter(Boolean)
+    );
+    const extraExisting = existingSpotPhotos.filter((p) => !p?.photo_id || !stateIds.has(p.photo_id));
+    return extraExisting.length + stateCount;
+  }
+
+  const existingCityPhotos = (editCtx.photos || []).filter(
+    (p) => p?.url && !deletedUrls?.has(p.url)
+  );
+  const stateIds = new Set(
+    state.photos
+      .filter((p) => !p?.spot_id)
+      .map((p) => p?.photo_id)
+      .filter(Boolean)
+  );
+  const extraExisting = existingCityPhotos.filter((p) => !p?.photo_id || !stateIds.has(p.photo_id));
+  return extraExisting.length + stateCount;
+}
+
+async function appendFilesWithLimit(files, spotId = '') {
+  const fileList = Array.from(files || []);
+  if (!fileList.length) return;
+
+  const isSpot = Boolean(spotId);
+  const limit = isSpot ? SPOT_PHOTO_LIMIT : CITY_PHOTO_LIMIT;
+  const currentCount = countPhotosForScope(spotId);
+  const remaining = Math.max(0, limit - currentCount);
+
+  if (currentCount + fileList.length > limit) {
+    const msg = isSpot
+      ? `！追加できる枚数は${limit}枚までです（現在${currentCount}枚・あと${remaining}枚まで追加できます）`
+      : `！追加できる枚数は${limit}枚までです（現在${currentCount}枚・あと${remaining}枚まで追加できます）`;
+    setStatus(msg, true);
+    showPhotoLimitModal(msg);
+    return;
+  }
+
+  await appendFilesToState(fileList, spotId, {
+    state,
+    setStatus,
+    onRender: renderMediaAll
+  });
+}
+
 function renderMediaAll() {
   renderSpotsUI({
     state,
     getSpotTypeLabel,
     onFilesSelected: (files, spotId) => {
-      void appendFilesToState(files, spotId, { state, setStatus, onRender: renderMediaAll });
+      const current = countPhotosForScope(spotId);
+      if (current >= SPOT_PHOTO_LIMIT) {
+        const msg = `！追加できる枚数は${SPOT_PHOTO_LIMIT}枚までです`;
+        setStatus(msg, true);
+        showPhotoLimitModal(msg);
+        return;
+      }
+      void appendFilesWithLimit(files, spotId);
     },
     onRender: renderMediaAll
   });
@@ -156,6 +311,35 @@ function mergeSpotsWithEditContext(stateSpots, editSpots, deletedUrls = null) {
   });
 
   return dedupeSpotsList(merged);
+}
+
+function chunkArray(list, size) {
+  const chunks = [];
+  for (let i = 0; i < list.length; i += size) {
+    chunks.push(list.slice(i, i + size));
+  }
+  return chunks;
+}
+
+async function postToGas(payloadObj, timeoutMs = 45000) {
+  const payload = JSON.stringify(payloadObj);
+  const payloadBytes = new Blob([payload]).size;
+  const useKeepalive = payloadBytes < 60000;
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    await fetch(GAS_API_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      keepalive: useKeepalive,
+      signal: controller.signal,
+      body: payload
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 // 年月日セレクト初期化
@@ -336,16 +520,19 @@ document.getElementById('btn-add-spot')?.addEventListener('click', () => {
 });
 
 document.getElementById('btn-add-photo')?.addEventListener('click', () => {
+  const current = countPhotosForScope('');
+  if (current >= CITY_PHOTO_LIMIT) {
+    const msg = `！追加できる枚数は${CITY_PHOTO_LIMIT}枚までです`;
+    setStatus(msg, true);
+    showPhotoLimitModal(msg);
+    return;
+  }
   document.getElementById('photos')?.click();
 });
 
 document.getElementById('photos')?.addEventListener('change', async (e) => {
   if (window.__VOYAGE_EDIT_CONTEXT__?.mode === 'edit') return;
-  await appendFilesToState(Array.from(e.target.files || []), '', {
-    state,
-    setStatus,
-    onRender: renderMediaAll
-  });
+  await appendFilesWithLimit(Array.from(e.target.files || []), '');
   e.target.value = '';
 });
 
@@ -386,18 +573,25 @@ form?.addEventListener('submit', async (e) => {
   const companionsList = Array.from(new Set([...state.companions, ...typedCompanions]));
   const companionsText = companionsList.join(' / ');
 
-  const mergedSpots = isEdit
-    ? dedupeSpotsList(editCtx.spots || []).map((s, idx) => ({
-        ...s,
-        spot_id: s.spot_id || `spot_${Date.now()}_${idx}`,
-        memo: s.memo ?? '',
-        photos: mergePhotoLists(s.photos, [], s.spot_id || '', deletedUrls)
-      }))
-    : mergeSpotsWithEditContext(state.spots, [], deletedUrls);
+  const mergedSpots = (
+    isEdit
+      ? dedupeSpotsList(editCtx.spots || []).map((s, idx) => ({
+          ...s,
+          spot_id: s.spot_id || `spot_${Date.now()}_${idx}`,
+          memo: s.memo ?? '',
+          photos: mergePhotoLists(s.photos, [], s.spot_id || '', deletedUrls)
+        }))
+      : mergeSpotsWithEditContext(state.spots, [], deletedUrls)
+  ).map((s) => ({
+    ...s,
+    photos: (s.photos || []).slice(0, SPOT_PHOTO_LIMIT)
+  }));
 
-  const mergedPhotos = isEdit
-    ? mergePhotoLists(editCtx.photos || [], [], '', deletedUrls)
-    : mergePhotoLists([], state.photos, '', deletedUrls);
+  const mergedPhotos = (
+    isEdit
+      ? mergePhotoLists(editCtx.photos || [], state.photos || [], '', deletedUrls)
+      : mergePhotoLists([], state.photos, '', deletedUrls)
+  ).slice(0, CITY_PHOTO_LIMIT);
 
   const cityId =
     (isEdit && editCtx?.city?.city_id) ||
@@ -436,22 +630,29 @@ form?.addEventListener('submit', async (e) => {
     }));
 
   if (GAS_API_URL) {
+    const chunks = chunkArray(sheetPhotos, PHOTO_CHUNK_SIZE);
+    const firstChunk = chunks[0] || [];
+    const baseAction = isEdit
+      ? editScope === 'visit'
+        ? 'updateVisit'
+        : 'updateCity'
+      : 'createRecord';
+
+    let sentPhotos = 0;
+
     try {
       setStatus(
         isEdit
-          ? `「${cityName}」の変更をシートへ送信中（写真${sheetPhotos.length}枚）...`
-          : `「${cityName}」をシートへ送信中（写真${sheetPhotos.length}枚）...`
+          ? `「${cityName}」の変更を保存しています（写真 ${firstChunk.length}/${sheetPhotos.length} 枚）`
+          : `「${cityName}」を保存しています（写真 ${firstChunk.length}/${sheetPhotos.length} 枚）`
       );
 
-      const payload = JSON.stringify({
-        action: isEdit
-          ? editScope === 'visit'
-            ? 'updateVisit'
-            : 'updateCity'
-          : 'createRecord',
+      await postToGas({
+        action: baseAction,
         is_edit: isEdit,
         edit_scope: isEdit ? editScope : 'create',
         visit_index: isEdit ? editCtx?.visitIndex ?? null : null,
+        skip_delete: false,
         country: {
           country_code: countryCode,
           country_name: countryName || countryCode,
@@ -471,31 +672,44 @@ form?.addEventListener('submit', async (e) => {
           summary: summaryText
         },
         spots: mergedSpots,
-        photos: sheetPhotos
+        photos: firstChunk
       });
 
-      const payloadBytes = new Blob([payload]).size;
-      const useKeepalive = payloadBytes < 60000;
-      const fetchPromise = fetch(GAS_API_URL, {
-        method: 'POST',
-        mode: 'no-cors',
-        keepalive: useKeepalive,
-        body: payload
-      });
+      sentPhotos = firstChunk.length;
 
-      await Promise.race([
-        fetchPromise,
-        new Promise((resolve) => window.setTimeout(resolve, 6000))
-      ]);
+      for (let i = 1; i < chunks.length; i += 1) {
+        const chunk = chunks[i];
+        const nextCount = Math.min(sentPhotos + chunk.length, sheetPhotos.length);
+        setStatus(`写真をアルバムに反映しています（${nextCount}/${sheetPhotos.length} 枚）`);
+
+        await postToGas({
+          action: 'appendPhotos',
+          is_edit: isEdit,
+          edit_scope: isEdit ? editScope : 'create',
+          skip_delete: true,
+          city_id: cityId,
+          visit_id: visitId,
+          city: cityEntry,
+          visit: { visit_id: visitId },
+          spots: mergedSpots,
+          photos: chunk
+        });
+
+        sentPhotos = nextCount;
+      }
 
       markSheetRefresh(cityId);
     } catch (err) {
       console.warn('GAS送信スキップ/失敗:', err);
+      markSheetRefresh(cityId);
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.textContent = originalBtnText;
       }
-      setStatus('送信に失敗したかも。もう一度試してね', true);
+      setStatus(
+        `写真の保存が途中で止まりました（${sentPhotos}/${sheetPhotos.length} 枚まで反映済み）。通信を確かめてもう一度お試しください。`,
+        true
+      );
       return;
     }
   }
@@ -504,8 +718,8 @@ form?.addEventListener('submit', async (e) => {
 
   setStatus(
     isEdit
-      ? `「${cityName}」を変更したよ。反映を待って詳細に戻るね...`
-      : `「${cityName}」を保存したよ。地球儀に戻るね...`
+      ? `「${cityName}」の変更が終わりました。詳細ページに戻ります…`
+      : `「${cityName}」の保存が終わりました。地球儀に戻ります…`
   );
   window.setTimeout(() => {
     if (isEdit) {
@@ -533,8 +747,8 @@ function mountBackToTopButton(threshold = 100) {
     btn.type = 'button';
     btn.className = 'back-to-top-btn';
     btn.setAttribute('aria-label', '上部に戻る');
-   btn.innerHTML =
-  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
+    btn.innerHTML =
+      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
 
     btn.style.position = 'fixed';
     btn.style.right = '20px';

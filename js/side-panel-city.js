@@ -5,24 +5,10 @@ import {
   renderTimelineSection, setPhotosSectionVisible, setVisitHelpMessage
 } from './side-panel-common.js';
 
-const CITY_NAME_EN_FALLBACK = {
-  '東京都': 'Tokyo',
-  '京都府': 'Kyoto',
-  '大阪府': 'Osaka',
-  '北海道': 'Hokkaido',
-  '福岡県': 'Fukuoka',
-  '沖縄県': 'Okinawa',
-  '愛知県': 'Aichi',
-  '兵庫県': 'Hyogo',
-  '宮城県': 'Miyagi',
-  '広島県': 'Hiroshima'
-};
-
 function resolveCityNameEn(city) {
   const raw = String(city?.city_name_en || '').trim();
   if (raw && !/[一-龥ぁ-んァ-ン]/.test(raw)) return raw;
-  const key = String(city?.city_name || '').trim();
-  return CITY_NAME_EN_FALLBACK[key] || raw;
+  return raw;
 }
 
 function hideVisitedPlacesHeading() {

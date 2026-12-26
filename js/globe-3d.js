@@ -26,6 +26,15 @@ const dnEn = typeof Intl?.DisplayNames === 'function' ? new Intl.DisplayNames(['
 const dnJa = typeof Intl?.DisplayNames === 'function' ? new Intl.DisplayNames(['ja'], { type: 'region' }) : null;
 const normName = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]+/g, ' ').trim();
 
+function hasCityVisitsForPin(city) {
+  if (!city) return false;
+  if (Array.isArray(city.visits)) return city.visits.length > 0;
+  if (city.visit_count !== undefined && city.visit_count !== null && city.visit_count !== '') {
+    return Number(city.visit_count) > 0;
+  }
+  return Boolean(city.visit_dates || city.companions);
+}
+
 async function fetchBlob(urls, timeoutMs = 2500) {
   const cache = typeof caches !== 'undefined' ? await caches.open(CACHE_NAME).catch(() => null) : null;
   for (const url of urls) {
@@ -367,7 +376,14 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
   };
 
   function renderPins(cities, countries = []) {
-    cachedCities = cities || []; cachedCountries = countries || cachedCountries;
+    const rawCities = Array.isArray(cities) ? cities : [];
+    const hasExplicitVisitInfo = rawCities.some(
+      (c) => Array.isArray(c?.visits) || (c?.visit_count !== undefined && c?.visit_count !== null && c?.visit_count !== '')
+    );
+    cachedCities = hasExplicitVisitInfo
+      ? rawCities.filter((c) => hasCityVisitsForPin(c) && Number.isFinite(Number(c?.lat)) && Number.isFinite(Number(c?.lng)))
+      : rawCities.filter((c) => Number.isFinite(Number(c?.lat)) && Number.isFinite(Number(c?.lng)));
+    cachedCountries = countries || cachedCountries;
     cityPins.length = 0; countryPins.length = 0; pinGroup.clear();
     const metaMap = new Map(cachedCountries.filter((c) => c?.country_code).map((c) => [String(c.country_code).toUpperCase(), c]));
     const groups = new Map();

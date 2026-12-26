@@ -12,6 +12,18 @@ let panelMode = 'country'; // 'country' | 'city' | 'external'
 let earthAssetsStarted = false;
 let visitedHighlightMode = false;
 
+function formatDisplayCityName(city) {
+  const cc = String(city?.country_code || '').toUpperCase();
+  const rawName = String(city?.city_name || city?.label || '').trim();
+  const state = String(city?.state || '').trim();
+  if (cc === 'JP' && (rawName === '東京' || rawName.toLowerCase() === 'tokyo' || state === '東京都')) {
+    if (!rawName || rawName === '東京' || rawName.toLowerCase() === 'tokyo') {
+      return '東京都';
+    }
+  }
+  return rawName;
+}
+
 function buildFallbackCountry(code = 'JP') {
   const upper = String(code || 'JP').toUpperCase();
   return {
@@ -292,12 +304,13 @@ function focusExternalPlace(place) {
   const isCountry = place.category === 'country';
   const kind = isCountry ? 'country' : detectPlaceKind(place);
   const stateLabel = formatStateLabel(place.country_code, place.state);
+  const displayName = formatDisplayCityName(place);
   const virtualCity = {
     city_id: '',
     country_code: place.country_code || '',
     state: place.state || '',
-    city_name: place.label,
-    city_name_en: place.label,
+    city_name: displayName,
+    city_name_en: displayName,
     lat: place.lat,
     lng: place.lng,
     place_type: kind,
@@ -316,7 +329,7 @@ function focusExternalPlace(place) {
   activeCountryCode = place.country_code ? String(place.country_code).toUpperCase() : null;
   globe.setActiveCountry?.(activeCountryCode);
   panelMode = isCountry ? 'country' : 'external';
-  globe.setSearchPin?.({ lat: place.lat, lng: place.lng, label: place.label });
+  globe.setSearchPin?.({ lat: place.lat, lng: place.lng, label: displayName });
   globe.focusCity(virtualCity);
 
   const matchedCountry = (travelData.countries || []).find(
@@ -329,9 +342,9 @@ function focusExternalPlace(place) {
         countries: [
           ...(travelData.countries || []),
           {
-            country_code: place.country_code || place.label,
-            country_name: place.country_name || place.label,
-            country_name_en: place.country_name || place.label,
+            country_code: place.country_code || displayName,
+            country_name: place.country_name || displayName,
+            country_name_en: place.country_name || displayName,
             region: 'WORLD',
             memo: '未訪問エリア'
           }
@@ -581,7 +594,6 @@ async function fetchExternalPlaces(query, signal) {
 
   const mapped = [];
 
-  // Open-Meteo は入力語そのものだけ引き、別名クエリによる無関係な混入を防ぐ
   const url =
     `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(trimmed)}` +
     `&count=12&language=ja&format=json`;
@@ -670,7 +682,6 @@ function getPlacePriorityScore(place, queryNorm) {
   if (queryNorm && labelLower === queryNorm) score += 140;
   else if (queryNorm && labelLower.startsWith(queryNorm)) score += 60;
 
-  // 人口情報がない/小さい国内の同名ノイズ（例: 日本の「北京」）を大都市より下に置く
   if (cc === 'JP' && place.placeType === 'city' && pop < 100000) {
     score -= 500;
   }
@@ -749,11 +760,12 @@ function renderExternalResults(places, seq) {
     items.forEach((place) => {
       const li = document.createElement('li');
       li.className = 'search-external-item';
-      li.innerHTML = `<span>${place.label}</span><small>${place.subLabel}</small>`;
+      const displayLabel = formatDisplayCityName(place);
+      li.innerHTML = `<span>${displayLabel}</span><small>${place.subLabel}</small>`;
       li.onclick = () => {
         searchInput.value = '';
         searchResults.classList.add('hidden');
-        focusExternalPlace(place);
+        focusExternalPlace({ ...place, label: displayLabel });
       };
       searchResults.appendChild(li);
     });
@@ -861,8 +873,9 @@ searchInput?.addEventListener('input', () => {
       const enLabel = [city.city_name_en, stateLabel, country?.country_name_en, typeLabel]
         .filter(Boolean)
         .join(' · ');
+      const displayCityName = formatDisplayCityName(city);
       const li = document.createElement('li');
-      li.innerHTML = `<span>${city.city_name}</span><small>${enLabel}</small>`;
+      li.innerHTML = `<span>${displayCityName}</span><small>${enLabel}</small>`;
       li.onclick = () => {
         searchInput.value = '';
         searchResults.classList.add('hidden');
@@ -952,10 +965,11 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
         mode: 'city'
       });
     } else if (!isBackground) {
+      const displayLabel = formatDisplayCityName(activeExternalCity);
       globe.setSearchPin?.({
         lat: activeExternalCity.lat,
         lng: activeExternalCity.lng,
-        label: activeExternalCity.city_name
+        label: displayLabel
       });
       panel.render(buildDataWithCountryFallback(travelData, 'JP'), activeExternalCity, {
         highlightCity: true,
