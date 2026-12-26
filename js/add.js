@@ -29,8 +29,7 @@ const SPOT_TYPE_LABELS = {
 };
 
 const PHOTO_CHUNK_SIZE = 15;
-const CITY_PHOTO_LIMIT = 30;
-const SPOT_PHOTO_LIMIT = 10;
+const TOTAL_PHOTO_LIMIT = 200;
 
 const state = {
   spots: [],
@@ -159,90 +158,6 @@ function getSpotTypeLabel(spot) {
   return spot.type_label || SPOT_TYPE_LABELS[spot.type] || spot.type;
 }
 
-function countPhotosForScope(spotId = '') {
-  const normalizedScope = String(spotId || '');
-  const editCtx = window.__VOYAGE_EDIT_CONTEXT__ || null;
-  const isEdit = Boolean(editCtx && editCtx.mode === 'edit');
-  const deletedUrls = editCtx?.deletedPhotoUrls || null;
-
-  const stateCount = state.photos.filter((p) => String(p?.spot_id || '') === normalizedScope).length;
-
-  if (!isEdit) {
-    return stateCount;
-  }
-
-  if (normalizedScope) {
-    const spotObj = (editCtx.spots || []).find((s) => String(s?.spot_id || '') === normalizedScope);
-    const existingSpotPhotos = (spotObj?.photos || []).filter(
-      (p) => p?.url && !deletedUrls?.has(p.url)
-    );
-    const stateIds = new Set(
-      state.photos
-        .filter((p) => String(p?.spot_id || '') === normalizedScope)
-        .map((p) => p?.photo_id)
-        .filter(Boolean)
-    );
-    const extraExisting = existingSpotPhotos.filter((p) => !p?.photo_id || !stateIds.has(p.photo_id));
-    return extraExisting.length + stateCount;
-  }
-
-  const existingCityPhotos = (editCtx.photos || []).filter(
-    (p) => p?.url && !deletedUrls?.has(p.url)
-  );
-  const stateIds = new Set(
-    state.photos
-      .filter((p) => !p?.spot_id)
-      .map((p) => p?.photo_id)
-      .filter(Boolean)
-  );
-  const extraExisting = existingCityPhotos.filter((p) => !p?.photo_id || !stateIds.has(p.photo_id));
-  return extraExisting.length + stateCount;
-}
-
-async function appendFilesWithLimit(files, spotId = '') {
-  const fileList = Array.from(files || []);
-  if (!fileList.length) return;
-
-  const isSpot = Boolean(spotId);
-  const limit = isSpot ? SPOT_PHOTO_LIMIT : CITY_PHOTO_LIMIT;
-  const currentCount = countPhotosForScope(spotId);
-  const remaining = Math.max(0, limit - currentCount);
-
-  if (currentCount + fileList.length > limit) {
-    const msg = isSpot
-      ? `追加できる枚数は${limit}枚までです。（現在${currentCount}枚・あと${remaining}枚まで追加できます）`
-      : `追加できる枚数は${limit}枚までです。（現在${currentCount}枚・あと${remaining}枚まで追加できます）`;
-    setStatus(`！${msg}`, true);
-    showPhotoLimitModal(msg);
-    return;
-  }
-
-  await appendFilesToState(fileList, spotId, {
-    state,
-    setStatus,
-    onRender: renderMediaAll
-  });
-}
-
-function renderMediaAll() {
-  renderSpotsUI({
-    state,
-    getSpotTypeLabel,
-    onFilesSelected: (files, spotId) => {
-      const current = countPhotosForScope(spotId);
-      if (current >= SPOT_PHOTO_LIMIT) {
-        const msg = `追加できる枚数は${SPOT_PHOTO_LIMIT}枚までです`;
-        setStatus(`！${msg}`, true);
-        showPhotoLimitModal(msg);
-        return;
-      }
-      void appendFilesWithLimit(files, spotId);
-    },
-    onRender: renderMediaAll
-  });
-  renderPhotoPreviewsUI({ state, onRender: renderMediaAll });
-}
-
 function normalizePhotos(list, fallbackSpotId = '', deletedUrls = null) {
   if (!Array.isArray(list)) return [];
   return list
@@ -313,6 +228,84 @@ function mergeSpotsWithEditContext(stateSpots, editSpots, deletedUrls = null) {
   });
 
   return dedupeSpotsList(merged);
+}
+
+function countTotalPhotos(extraFilesCount = 0) {
+  const editCtx = window.__VOYAGE_EDIT_CONTEXT__ || null;
+  const isEdit = Boolean(editCtx && editCtx.mode === 'edit');
+  const deletedUrls = editCtx?.deletedPhotoUrls || null;
+
+  const statePhotos = normalizePhotos(state.photos || [], '', deletedUrls);
+  const statePhotoIds = new Set(statePhotos.map((p) => p?.photo_id).filter(Boolean));
+
+  const stateSpots = dedupeSpotsList(state.spots || []);
+  const stateSpotPhotoCount = stateSpots.reduce(
+    (sum, s) => sum + normalizePhotos(s.photos || [], s.spot_id || '', deletedUrls).length,
+    0
+  );
+
+  if (!isEdit) {
+    return statePhotos.length + stateSpotPhotoCount + extraFilesCount;
+  }
+
+  const existingCity = normalizePhotos(editCtx.photos || [], '', deletedUrls).filter(
+    (p) => !p?.photo_id || !statePhotoIds.has(p.photo_id)
+  );
+
+  const editSpots = dedupeSpotsList(editCtx.spots || []);
+  const stateSpotIds = new Set(stateSpots.map((s) => s?.spot_id).filter(Boolean));
+  const existingSpotPhotoCount = editSpots.reduce((sum, s) => {
+    if (s?.spot_id && stateSpotIds.has(s.spot_id)) return sum;
+    return sum + normalizePhotos(s.photos || [], s.spot_id || '', deletedUrls).length;
+  }, 0);
+
+  return (
+    existingCity.length +
+    existingSpotPhotoCount +
+    statePhotos.length +
+    stateSpotPhotoCount +
+    extraFilesCount
+  );
+}
+
+async function appendFilesWithLimit(files, spotId = '') {
+  const fileList = Array.from(files || []);
+  if (!fileList.length) return;
+
+  const currentTotal = countTotalPhotos(0);
+  const remaining = Math.max(0, TOTAL_PHOTO_LIMIT - currentTotal);
+
+  if (currentTotal + fileList.length > TOTAL_PHOTO_LIMIT) {
+    const msg = `登録できる写真は全体で${TOTAL_PHOTO_LIMIT}枚までです。（現在${currentTotal}枚・あと${remaining}枚まで追加できます）`;
+    setStatus(`！${msg}`, true);
+    showPhotoLimitModal(msg);
+    return;
+  }
+
+  await appendFilesToState(fileList, spotId, {
+    state,
+    setStatus,
+    onRender: renderMediaAll
+  });
+}
+
+function renderMediaAll() {
+  renderSpotsUI({
+    state,
+    getSpotTypeLabel,
+    onFilesSelected: (files, spotId) => {
+      const currentTotal = countTotalPhotos(0);
+      if (currentTotal >= TOTAL_PHOTO_LIMIT) {
+        const msg = `登録できる写真は全体で${TOTAL_PHOTO_LIMIT}枚までです`;
+        setStatus(`！${msg}`, true);
+        showPhotoLimitModal(msg);
+        return;
+      }
+      void appendFilesWithLimit(files, spotId);
+    },
+    onRender: renderMediaAll
+  });
+  renderPhotoPreviewsUI({ state, onRender: renderMediaAll });
 }
 
 function chunkArray(list, size) {
@@ -555,9 +548,9 @@ document.getElementById('btn-add-spot')?.addEventListener('click', () => {
 });
 
 document.getElementById('btn-add-photo')?.addEventListener('click', () => {
-  const current = countPhotosForScope('');
-  if (current >= CITY_PHOTO_LIMIT) {
-    const msg = `追加できる枚数は${CITY_PHOTO_LIMIT}枚までです`;
+  const currentTotal = countTotalPhotos(0);
+  if (currentTotal >= TOTAL_PHOTO_LIMIT) {
+    const msg = `登録できる写真は全体で${TOTAL_PHOTO_LIMIT}枚までです`;
     setStatus(`！${msg}`, true);
     showPhotoLimitModal(msg);
     return;
@@ -608,25 +601,24 @@ form?.addEventListener('submit', async (e) => {
   const companionsList = Array.from(new Set([...state.companions, ...typedCompanions]));
   const companionsText = companionsList.join(' / ');
 
+  const rawSpotsSource = isEdit ? dedupeSpotsList(editCtx.spots || []) : state.spots || [];
+
   const mergedSpots = (
     isEdit
-      ? dedupeSpotsList(editCtx.spots || []).map((s, idx) => ({
+      ? rawSpotsSource.map((s, idx) => ({
           ...s,
           spot_id: s.spot_id || `spot_${Date.now()}_${idx}`,
           memo: s.memo ?? '',
           photos: mergePhotoLists(s.photos, [], s.spot_id || '', deletedUrls)
         }))
       : mergeSpotsWithEditContext(state.spots, [], deletedUrls)
-  ).map((s) => ({
-    ...s,
-    photos: (s.photos || []).slice(0, SPOT_PHOTO_LIMIT)
-  }));
+  );
 
   const mergedPhotos = (
     isEdit
       ? mergePhotoLists(editCtx.photos || [], state.photos || [], '', deletedUrls)
       : mergePhotoLists([], state.photos, '', deletedUrls)
-  ).slice(0, CITY_PHOTO_LIMIT);
+  );
 
   const cityId =
     (isEdit && editCtx?.city?.city_id) ||
@@ -664,6 +656,19 @@ form?.addEventListener('submit', async (e) => {
       taken_at: p.taken_at || visitStart || ''
     }));
 
+  const totalPhotos = sheetPhotos.length;
+
+  if (totalPhotos > TOTAL_PHOTO_LIMIT) {
+    const msg = `登録できる写真は全体で${TOTAL_PHOTO_LIMIT}枚までです。（現在${totalPhotos}枚）`;
+    setStatus(`！${msg}`, true);
+    showPhotoLimitModal(msg);
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = originalBtnText;
+    }
+    return;
+  }
+
   if (GAS_API_URL) {
     const chunks = chunkArray(sheetPhotos, PHOTO_CHUNK_SIZE);
     const firstChunk = chunks[0] || [];
@@ -678,8 +683,8 @@ form?.addEventListener('submit', async (e) => {
     try {
       setStatus(
         isEdit
-          ? `「${cityName}」の変更を保存しています（写真 ${firstChunk.length}/${sheetPhotos.length} 枚）`
-          : `「${cityName}」を保存しています（写真 ${firstChunk.length}/${sheetPhotos.length} 枚）`
+          ? `「${cityName}」の変更を保存しています（合計 ${firstChunk.length}/${totalPhotos} 枚）`
+          : `「${cityName}」を保存しています（合計 ${firstChunk.length}/${totalPhotos} 枚）`
       );
 
       await postToGas({
@@ -714,8 +719,8 @@ form?.addEventListener('submit', async (e) => {
 
       for (let i = 1; i < chunks.length; i += 1) {
         const chunk = chunks[i];
-        const nextCount = Math.min(sentPhotos + chunk.length, sheetPhotos.length);
-        setStatus(`写真をアルバムに反映しています（${nextCount}/${sheetPhotos.length} 枚）`);
+        const nextCount = Math.min(sentPhotos + chunk.length, totalPhotos);
+        setStatus(`写真をアルバムに反映しています（合計 ${nextCount}/${totalPhotos} 枚）`);
 
         await postToGas({
           action: 'appendPhotos',
@@ -742,7 +747,7 @@ form?.addEventListener('submit', async (e) => {
         submitBtn.textContent = originalBtnText;
       }
       setStatus(
-        `写真の保存が途中で止まりました（${sentPhotos}/${sheetPhotos.length} 枚まで反映済み）。通信を確かめてもう一度お試しください。`,
+        `写真の保存が途中で止まりました（合計 ${sentPhotos}/${totalPhotos} 枚まで反映済み）。通信を確かめてもう一度お試しください。`,
         true
       );
       return;
@@ -769,7 +774,7 @@ form?.addEventListener('submit', async (e) => {
     } else {
       window.location.href = '../index.html';
     }
-  }, 1500);
+  }, 500);
 });
 
 function mountBackToTopButton(threshold = 100) {
