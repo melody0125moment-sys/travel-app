@@ -9,6 +9,42 @@ const SPOT_LABELS = {
   goods: 'ショッピング'
 };
 
+const EDIT_SEED_KEY = 'voyage_edit_seed_v1';
+const EDIT_SEED_TTL_MS = 10 * 60 * 1000;
+
+function readEditSeed({ idParam, keyParam, visitIdParam, visitIndexParam, scope }) {
+  try {
+    const raw = sessionStorage.getItem(EDIT_SEED_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.city || !parsed?.savedAt) return null;
+    if (Date.now() - Number(parsed.savedAt) > EDIT_SEED_TTL_MS) {
+      sessionStorage.removeItem(EDIT_SEED_KEY);
+      return null;
+    }
+
+    const sameCity =
+      (keyParam && parsed.cityKey === keyParam) ||
+      (idParam && String(parsed.cityId) === idParam);
+    if (!sameCity) return null;
+
+    if (scope === 'visit') {
+      const seedVisitId = String(parsed.visitId || parsed.visit?.visit_id || '').trim();
+      const sameVisit =
+        (visitIdParam && seedVisitId === visitIdParam) ||
+        (visitIndexParam !== null && Number(parsed.visitIndex) === Number(visitIndexParam));
+      if (!sameVisit) return null;
+    }
+
+    return {
+      city: parsed.city,
+      visit: parsed.visit || null
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 function extractPhotoUrl(photo) {
   if (!photo) return '';
   return typeof photo === 'string' ? photo : photo?.url || '';
@@ -404,16 +440,23 @@ export async function initEditMode() {
   const heading = document.querySelector('.add-header h2');
   if (heading) heading.textContent = scope === 'visit' ? '訪問記録を編集' : '旅行記録を編集';
 
-  let travelData = await loadTravelData('../data.json', { forceRefresh: true }).catch(() => null);
-  if (!travelData?.cities?.length) {
-    travelData = await loadTravelData('../data.json').catch(() => null);
-  }
+  const seed = readEditSeed({ idParam, keyParam, visitIdParam, visitIndexParam, scope });
 
-  const cities = travelData?.cities || [];
-  const city =
-    cities.find((c) => keyParam && getCityDedupKey(c) === keyParam) ||
-    cities.find((c) => idParam && String(c.city_id) === idParam) ||
-    cities.find((c) => cityNameParam && String(c.city_name || '').trim() === cityNameParam);
+  let travelData = null;
+  let city = seed?.city || null;
+
+  if (!city) {
+    travelData = await loadTravelData('../data.json', { forceRefresh: true }).catch(() => null);
+    if (!travelData?.cities?.length) {
+      travelData = await loadTravelData('../data.json').catch(() => null);
+    }
+
+    const cities = travelData?.cities || [];
+    city =
+      cities.find((c) => keyParam && getCityDedupKey(c) === keyParam) ||
+      cities.find((c) => idParam && String(c.city_id) === idParam) ||
+      cities.find((c) => cityNameParam && String(c.city_name || '').trim() === cityNameParam);
+  }
   if (!city) return;
 
   const countryObj = (travelData?.countries || []).find(
@@ -425,7 +468,8 @@ export async function initEditMode() {
   const visits = Array.isArray(city.visits) ? city.visits : [];
   const visit =
     scope === 'visit'
-      ? visits.find((v) => visitIdParam && String(v?.visit_id || v?.id || '') === visitIdParam) ||
+      ? seed?.visit ||
+        visits.find((v) => visitIdParam && String(v?.visit_id || v?.id || '') === visitIdParam) ||
         (visitIndexParam !== null ? visits[Number(visitIndexParam)] : null)
       : null;
 
