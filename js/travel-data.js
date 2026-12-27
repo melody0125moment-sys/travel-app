@@ -25,7 +25,7 @@ export const GAS_API_URL = CONFIG_GAS_API_URL;
 const BLOCKED_PHOTO_HOSTS = new Set(['images.unsplash.com']);
 const MEMORY_CACHE_TTL_MS = 15000;
 const SESSION_CACHE_TTL_MS = 5 * 60 * 1000;
-const GAS_FETCH_TIMEOUT_MS = 15000;
+const GAS_FETCH_TIMEOUT_MS = 25000;
 
 let sheetMemoryCache = {
   data: null,
@@ -410,14 +410,19 @@ export async function fetchSheetTravelData(apiUrl = GAS_API_URL, timeoutMs = GAS
 export async function refreshTravelDataInBackground(dataJsonUrl = 'data.json', onUpdate) {
   if (!GAS_API_URL || typeof onUpdate !== 'function') return null;
 
-  try {
-    const sheetData = await fetchSheetTravelData(GAS_API_URL);
-    if (sheetData && (sheetData.cities.length > 0 || sheetData.countries.length > 0)) {
-      onUpdate(sheetData);
-      return sheetData;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const sheetData = await fetchSheetTravelData(GAS_API_URL);
+      if (sheetData && (sheetData.cities.length > 0 || sheetData.countries.length > 0)) {
+        onUpdate(sheetData);
+        return sheetData;
+      }
+    } catch (err) {
+      console.warn(`GAS バックグラウンド更新失敗 (試行 ${attempt}/2):`, err);
+      if (attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
     }
-  } catch (err) {
-    console.warn('GAS バックグラウンド更新失敗:', err);
   }
 
   let baseData = { countries: [], cities: [] };
@@ -467,6 +472,9 @@ export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
       if (fallbackCached && (fallbackCached.cities.length > 0 || fallbackCached.countries.length > 0)) {
         sheetMemoryCache = { data: fallbackCached, fetchedAt: Date.now() };
         writeSessionCache(fallbackCached);
+        if (typeof onBackgroundUpdate === 'function') {
+          void refreshTravelDataInBackground(dataJsonUrl, onBackgroundUpdate);
+        }
         return fallbackCached;
       }
     }

@@ -995,17 +995,32 @@ function consumePendingSyncForCity(city) {
     const parsed = JSON.parse(raw);
     const savedAt = Number(parsed?.savedAt || 0);
     const pendingCityId = String(parsed?.cityId || '').trim();
-    if (!pendingCityId || !savedAt) return false;
+    const pendingCityKey = String(parsed?.cityKey || '').trim();
+    if (!savedAt || (!pendingCityId && !pendingCityKey)) return false;
     if (Date.now() - savedAt > PENDING_SYNC_TTL_MS) {
       sessionStorage.removeItem(PENDING_SYNC_KEY);
       return false;
     }
-    if (String(city.city_id || '').trim() === pendingCityId) {
+    const cityIdMatch = pendingCityId && String(city.city_id || '').trim() === pendingCityId;
+    const cityKeyMatch = pendingCityKey && getCityDedupKey(city) === pendingCityKey;
+    if (cityIdMatch || cityKeyMatch) {
       sessionStorage.removeItem(PENDING_SYNC_KEY);
       return true;
     }
   } catch (_) { }
   return false;
+}
+
+function consumeForceRefreshFlag() {
+  try {
+    const force = sessionStorage.getItem('voyage_force_refresh') === '1';
+    if (force) {
+      sessionStorage.removeItem('voyage_force_refresh');
+    }
+    return force;
+  } catch (_) {
+    return false;
+  }
 }
 
 function bindCityActions() {
@@ -1195,8 +1210,14 @@ function mountBackToTopButton(threshold = 100) {
 }
 
 async function init() {
+  const forceOnInit = consumeForceRefreshFlag();
+  if (forceOnInit) {
+    clearTravelDataMemoryCache();
+  }
+
   isSyncingData = true;
   const travelData = await loadTravelData('../data.json', {
+    forceRefresh: forceOnInit,
     onBackgroundUpdate: (latestData) => {
       isSyncingData = false;
       if (latestData) {
@@ -1222,13 +1243,7 @@ async function init() {
 
 window.addEventListener('pageshow', () => {
   if (refreshAbortController) return;
-  let force = false;
-  try {
-    force = sessionStorage.getItem('voyage_force_refresh') === '1';
-    if (force) {
-      sessionStorage.removeItem('voyage_force_refresh');
-    }
-  } catch (_) { }
+  const force = consumeForceRefreshFlag();
   if (!force) return;
 
   isSyncingData = true;

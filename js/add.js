@@ -236,7 +236,7 @@ function getCityDedupKey(city) {
 
 const PENDING_SYNC_KEY = 'voyage_pending_sync';
 
-function markSheetRefresh(cityId) {
+function markSheetRefresh(cityId, cityKey = '') {
   clearTravelDataMemoryCache();
   try {
     sessionStorage.removeItem('voyage_auto_reloaded_once');
@@ -246,7 +246,7 @@ function markSheetRefresh(cityId) {
       sessionStorage.setItem(FORCE_REFRESH_CITY_KEY, cityId);
       sessionStorage.setItem(
         PENDING_SYNC_KEY,
-        JSON.stringify({ cityId, savedAt: Date.now() })
+        JSON.stringify({ cityId, cityKey, savedAt: Date.now() })
       );
     }
   } catch (_) {}
@@ -476,7 +476,9 @@ async function postToGas(payloadObj, { timeoutMs = 45000, onRetry = null } = {})
       lastErr = err;
       if (attempt >= MAX_RETRY_PER_REQUEST) break;
       const waitMs = 1500 * Math.pow(2, attempt - 1);
-      onRetry?.(attempt, waitMs);
+      if (attempt >= 2) {
+        onRetry?.(attempt, waitMs);
+      }
       await sleep(waitMs);
     }
   }
@@ -931,10 +933,10 @@ form?.addEventListener('submit', async (e) => {
       }
 
       clearSubmissionGuard(submissionFingerprint);
-      markSheetRefresh(cityId);
+      markSheetRefresh(cityId, key);
     } catch (err) {
       console.warn('GAS送信スキップ/失敗:', err);
-      markSheetRefresh(cityId);
+      markSheetRefresh(cityId, key);
       isSubmitting = false;
       if (submitBtn) {
         submitBtn.disabled = false;
@@ -950,7 +952,7 @@ form?.addEventListener('submit', async (e) => {
     clearSubmissionGuard(submissionFingerprint);
   }
 
-  markSheetRefresh(cityId);
+  markSheetRefresh(cityId, key);
 
   setStatus(
     isEdit
