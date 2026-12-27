@@ -699,8 +699,10 @@ function renderVisitTimeline(city, visits) {
     editLink.style.padding = '5px 10px';
     editLink.style.fontSize = '12px';
     editLink.innerHTML = '<i class="fa-regular fa-pen-to-square" aria-hidden="true"></i><span>編集</span>';
-    editLink.addEventListener('click', () => {
+    editLink.addEventListener('click', (e) => {
+      e.preventDefault();
       saveEditSeed(city, v, originalIndex);
+      window.location.href = editLink.href;
     });
 
     const deleteBtn = document.createElement('button');
@@ -1002,7 +1004,7 @@ function consumePendingSyncForCity(city) {
       sessionStorage.removeItem(PENDING_SYNC_KEY);
       return true;
     }
-  } catch (_) {}
+  } catch (_) { }
   return false;
 }
 
@@ -1032,7 +1034,7 @@ function bindCityActions() {
       clearTravelDataMemoryCache();
       try {
         sessionStorage.setItem('voyage_force_refresh', '1');
-      } catch (_) {}
+      } catch (_) { }
       lastRenderedSignature = '';
       document.getElementById('city-visits').textContent = `${currentVisits.length}回`;
       document.getElementById('city-photo-count').textContent = `${countUniqueCityPhotos(currentCity, currentVisits)}枚`;
@@ -1042,7 +1044,7 @@ function bindCityActions() {
       clearTravelDataMemoryCache();
       try {
         sessionStorage.setItem('voyage_force_refresh', '1');
-      } catch (_) {}
+      } catch (_) { }
       window.location.href = '../index.html';
     }
   });
@@ -1223,7 +1225,7 @@ window.addEventListener('pageshow', () => {
   let force = false;
   try {
     force = sessionStorage.getItem('voyage_force_refresh') === '1';
-  } catch (_) {}
+  } catch (_) { }
   if (!force) return;
 
   isSyncingData = true;
