@@ -36,6 +36,21 @@ export function initLightbox() {
     return match ? match[1].toLowerCase().replace('jpeg', 'jpg') : 'jpg';
   }
 
+  function syncOpenButton(url) {
+    if (!dl) return;
+    dl.textContent = '画像を開く';
+    dl.setAttribute('aria-label', '画像を開く');
+    dl.removeAttribute('download');
+
+    if (url && !url.startsWith('data:')) {
+      dl.target = '_blank';
+      dl.rel = 'noopener noreferrer';
+    } else {
+      dl.removeAttribute('target');
+      dl.removeAttribute('rel');
+    }
+  }
+
   function open(url, caption = '') {
     if (!modal || !img || !dl) return;
     revokeObjectUrl();
@@ -47,44 +62,20 @@ export function initLightbox() {
     img.alt = caption;
     if (cap) cap.textContent = caption || '写真';
 
-    const baseName = getSafeBaseName(caption);
-    const ext = inferExt(url);
     dl.href = url;
-    dl.download = `${baseName}.${ext}`;
+    syncOpenButton(url);
 
     modal.classList.remove('hidden');
   }
 
-  dl?.addEventListener('click', async (e) => {
+  dl?.addEventListener('click', (e) => {
     if (!currentUrl) return;
 
-    // data URL はそのまま download 属性で保存させる
+    // data URL はそのままリンク遷移に任せる
     if (currentUrl.startsWith('data:')) return;
 
     e.preventDefault();
-    const baseName = getSafeBaseName(currentCaption);
-
-    try {
-      const res = await fetch(currentUrl, { mode: 'cors' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      const ext = inferExt(currentUrl, blob.type);
-
-      revokeObjectUrl();
-      objectUrl = URL.createObjectURL(blob);
-
-      const a = document.createElement('a');
-      a.href = objectUrl;
-      a.download = `${baseName}.${ext}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-
-      setTimeout(revokeObjectUrl, 1500);
-    } catch (_) {
-      // CORSでBlob化できない外部画像は別タブで開く（手動保存用）
-      window.open(currentUrl, '_blank', 'noopener,noreferrer');
-    }
+    window.open(currentUrl, '_blank', 'noopener,noreferrer');
   });
 
   closeBtn?.addEventListener('click', close);

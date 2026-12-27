@@ -30,15 +30,6 @@ function estimateDataUrlBytes(dataUrl) {
   return Math.ceil((b64.length * 3) / 4);
 }
 
-function formatSizeMeta(originalBytes, compressedBytes) {
-  if (!compressedBytes) return '';
-  const kb = Math.max(1, Math.round(compressedBytes / 1024));
-  if (!originalBytes) return `${kb}KB`;
-  const diffPct = Math.round(((compressedBytes - originalBytes) / originalBytes) * 100);
-  const sign = diffPct > 0 ? `+${diffPct}%` : `${diffPct}%`;
-  return `${kb}KB (${sign})`;
-}
-
 export async function readImageFile(file, spotId = '') {
   let gps = null;
   if (window.exifr?.gps) {
@@ -52,7 +43,7 @@ export async function readImageFile(file, spotId = '') {
   const width = source.width || source.naturalWidth || 1;
   const height = source.height || source.naturalHeight || 1;
 
-  const maxSide = 1280;
+  const maxSide = 1600;
   const longest = Math.max(width, height);
   const scale = longest > maxSide ? maxSide / longest : 1;
 
@@ -60,6 +51,8 @@ export async function readImageFile(file, spotId = '') {
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
   const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
 
   if (typeof source.close === 'function') {
@@ -68,9 +61,9 @@ export async function readImageFile(file, spotId = '') {
     } catch (_) {}
   }
 
-  let dataUrl = canvas.toDataURL('image/webp', 0.78);
+  let dataUrl = canvas.toDataURL('image/webp', 0.85);
   if (!dataUrl.startsWith('data:image/webp')) {
-    dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    dataUrl = canvas.toDataURL('image/jpeg', 0.88);
   }
 
   const originalBytes = Number(file?.size) || 0;
@@ -282,36 +275,8 @@ export function renderPhotoPreviews({ state, onRender }) {
       onRender();
     };
 
-    const footer = document.createElement('div');
-    footer.style.display = 'flex';
-    footer.style.alignItems = 'center';
-    footer.style.justifyContent = 'space-between';
-    footer.style.gap = '6px';
-    footer.style.marginTop = '4px';
-    footer.style.fontSize = '11px';
-
-    const sizeText = formatSizeMeta(p.meta?.originalBytes, p.meta?.compressedBytes);
-    if (sizeText) {
-      const metaEl = document.createElement('span');
-      metaEl.textContent = sizeText;
-      metaEl.style.color = '#94a3b8';
-      footer.appendChild(metaEl);
-    }
-
-    if (p.url) {
-      const openLink = document.createElement('a');
-      openLink.href = p.url;
-      openLink.target = '_blank';
-      openLink.rel = 'noopener';
-      openLink.textContent = '画像を開く';
-      openLink.style.color = '#bae6fd';
-      openLink.style.textDecoration = 'underline';
-      footer.appendChild(openLink);
-    }
-
     card.appendChild(img);
     card.appendChild(del);
-    if (footer.childNodes.length) card.appendChild(footer);
     wrap.appendChild(card);
   });
 }
