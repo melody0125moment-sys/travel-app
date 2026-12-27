@@ -22,6 +22,23 @@ async function loadBitmapOrImage(file) {
   });
 }
 
+function estimateDataUrlBytes(dataUrl) {
+  const str = String(dataUrl || '');
+  const commaIdx = str.indexOf(',');
+  if (commaIdx < 0) return new Blob([str]).size;
+  const b64 = str.slice(commaIdx + 1);
+  return Math.ceil((b64.length * 3) / 4);
+}
+
+function formatSizeMeta(originalBytes, compressedBytes) {
+  if (!compressedBytes) return '';
+  const kb = Math.max(1, Math.round(compressedBytes / 1024));
+  if (!originalBytes) return `${kb}KB`;
+  const diffPct = Math.round(((compressedBytes - originalBytes) / originalBytes) * 100);
+  const sign = diffPct > 0 ? `+${diffPct}%` : `${diffPct}%`;
+  return `${kb}KB (${sign})`;
+}
+
 export async function readImageFile(file, spotId = '') {
   let gps = null;
   if (window.exifr?.gps) {
@@ -56,7 +73,21 @@ export async function readImageFile(file, spotId = '') {
     dataUrl = canvas.toDataURL('image/jpeg', 0.72);
   }
 
-  return { url: dataUrl, caption, spot_id: spotId, gps };
+  const originalBytes = Number(file?.size) || 0;
+  const compressedBytes = estimateDataUrlBytes(dataUrl);
+
+  return {
+    url: dataUrl,
+    caption,
+    spot_id: spotId,
+    gps,
+    meta: {
+      width: canvas.width,
+      height: canvas.height,
+      originalBytes,
+      compressedBytes
+    }
+  };
 }
 
 export async function appendFilesToState(files, spotId = '', { state, setStatus, onRender }) {
@@ -251,8 +282,36 @@ export function renderPhotoPreviews({ state, onRender }) {
       onRender();
     };
 
+    const footer = document.createElement('div');
+    footer.style.display = 'flex';
+    footer.style.alignItems = 'center';
+    footer.style.justifyContent = 'space-between';
+    footer.style.gap = '6px';
+    footer.style.marginTop = '4px';
+    footer.style.fontSize = '11px';
+
+    const sizeText = formatSizeMeta(p.meta?.originalBytes, p.meta?.compressedBytes);
+    if (sizeText) {
+      const metaEl = document.createElement('span');
+      metaEl.textContent = sizeText;
+      metaEl.style.color = '#94a3b8';
+      footer.appendChild(metaEl);
+    }
+
+    if (p.url) {
+      const openLink = document.createElement('a');
+      openLink.href = p.url;
+      openLink.target = '_blank';
+      openLink.rel = 'noopener';
+      openLink.textContent = '画像を開く';
+      openLink.style.color = '#bae6fd';
+      openLink.style.textDecoration = 'underline';
+      footer.appendChild(openLink);
+    }
+
     card.appendChild(img);
     card.appendChild(del);
+    if (footer.childNodes.length) card.appendChild(footer);
     wrap.appendChild(card);
   });
 }
