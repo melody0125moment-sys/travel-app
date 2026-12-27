@@ -15,6 +15,8 @@ const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
 const INITIAL_PHOTO_LIMIT = 8;
 const PENDING_SYNC_KEY = 'voyage_pending_sync';
 const PENDING_SYNC_TTL_MS = 60000;
+const EDIT_SEED_KEY = 'voyage_edit_seed_v1';
+const EDIT_SEED_TTL_MS = 10 * 60 * 1000;
 
 const lightbox = initLightbox();
 
@@ -32,6 +34,24 @@ let hasCheckedPendingSync = false;
 const MAX_CONCURRENT_IMG_LOADS = 4;
 const photoLoadQueue = [];
 let activeImgLoads = 0;
+
+function saveEditSeed(city, visit, originalIndex) {
+  if (!city) return;
+  try {
+    const payload = {
+      savedAt: Date.now(),
+      cityId: String(city.city_id || '').trim(),
+      cityKey: getCityDedupKey(city),
+      visitId: String(visit?.visit_id || visit?.id || '').trim(),
+      visitIndex: originalIndex,
+      city,
+      visit: visit || null
+    };
+    sessionStorage.setItem(EDIT_SEED_KEY, JSON.stringify(payload));
+  } catch (err) {
+    console.warn('[city] 編集用データの退避に失敗:', err);
+  }
+}
 
 function enqueuePhotoLoad(task) {
   photoLoadQueue.push(task);
@@ -145,7 +165,7 @@ function dedupePhotoList(photos) {
     const url = String(photo.url || '').trim();
     if (!url) return;
     const key = getPhotoDedupKey({ ...photo, url }, idx);
-    if (seen.has(key)) return;
+    if (!key || seen.has(key)) return;
     seen.add(key);
     out.push({ ...photo, url });
   });
@@ -679,6 +699,9 @@ function renderVisitTimeline(city, visits) {
     editLink.style.padding = '5px 10px';
     editLink.style.fontSize = '12px';
     editLink.innerHTML = '<i class="fa-regular fa-pen-to-square" aria-hidden="true"></i><span>編集</span>';
+    editLink.addEventListener('click', () => {
+      saveEditSeed(city, v, originalIndex);
+    });
 
     const deleteBtn = document.createElement('button');
     deleteBtn.type = 'button';
