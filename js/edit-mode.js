@@ -6,7 +6,8 @@ const SPOT_LABELS = {
   landmark: '観光スポット',
   restaurant: 'レストラン',
   cafe: 'カフェ',
-  goods: 'ショッピング'
+  goods: 'ショッピング',
+  other: 'その他'
 };
 
 const EDIT_SEED_KEY = 'voyage_edit_seed_v1';
@@ -183,6 +184,28 @@ function openDeleteConfirmModal({ title, description, onConfirm }) {
   document.body.appendChild(backdrop);
 }
 
+function createSpotTypeSelect(currentType) {
+  const select = document.createElement('select');
+  select.style.cssText =
+    'padding:5px 8px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#e2e8f0;font-size:12px;';
+
+  const entries = Object.entries(SPOT_LABELS);
+  const normalizedCurrent = String(currentType || 'landmark');
+  if (!Object.prototype.hasOwnProperty.call(SPOT_LABELS, normalizedCurrent)) {
+    entries.unshift([normalizedCurrent, normalizedCurrent]);
+  }
+
+  entries.forEach(([value, label]) => {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = label;
+    if (value === normalizedCurrent) opt.selected = true;
+    select.appendChild(opt);
+  });
+
+  return select;
+}
+
 function renderSpotsEditor(spots, photos) {
   const listEl = document.getElementById('spot-list');
   if (!listEl) return;
@@ -192,6 +215,8 @@ function renderSpotsEditor(spots, photos) {
 
   spots.forEach((spot, sIdx) => {
     spot.photos = Array.isArray(spot.photos) ? spot.photos : [];
+    const editingKey = spot.spot_id || `idx_${sIdx}`;
+    const isEditingThisSpot = Boolean(window.__VOYAGE_EDIT_CONTEXT__?.editingSpotKey === editingKey);
 
     const li = document.createElement('li');
     li.className = 'tag-item edit-spot-item';
@@ -208,6 +233,12 @@ function renderSpotsEditor(spots, photos) {
 
     const title = document.createElement('strong');
     title.textContent = spot.name || '';
+
+    const editSpotBtn = document.createElement('button');
+    editSpotBtn.type = 'button';
+    editSpotBtn.className = 'btn-ghost';
+    editSpotBtn.textContent = isEditingThisSpot ? '閉じる' : '編集';
+    editSpotBtn.style.cssText = 'padding:3px 9px;font-size:11px;';
 
     const addPhotoBtn = document.createElement('button');
     addPhotoBtn.type = 'button';
@@ -252,14 +283,71 @@ function renderSpotsEditor(spots, photos) {
             const u = extractPhotoUrl(p);
             if (u) deletedUrls?.add(u);
           });
+          if (window.__VOYAGE_EDIT_CONTEXT__?.editingSpotKey === editingKey) {
+            window.__VOYAGE_EDIT_CONTEXT__.editingSpotKey = null;
+          }
           renderSpotsEditor(spots, photos);
           renderStandalonePhotosEditor(photos, spots);
         }
       });
     });
 
-    head.append(badge, title, addPhotoBtn, delSpotBtn, fileInput);
+    editSpotBtn.addEventListener('click', () => {
+      const ctx = window.__VOYAGE_EDIT_CONTEXT__;
+      if (!ctx) return;
+      ctx.editingSpotKey = ctx.editingSpotKey === editingKey ? null : editingKey;
+      renderSpotsEditor(spots, photos);
+      renderStandalonePhotosEditor(photos, spots);
+    });
+
+    head.append(badge, title, editSpotBtn, addPhotoBtn, delSpotBtn, fileInput);
     li.appendChild(head);
+
+    if (isEditingThisSpot) {
+      const editorRow = document.createElement('div');
+      editorRow.style.cssText =
+        'display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px;border-radius:8px;background:rgba(2,6,23,0.45);border:1px solid rgba(148,163,184,0.2);';
+
+      const typeSelect = createSpotTypeSelect(spot.type);
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.value = spot.name || '';
+      nameInput.placeholder = 'スポット名を入力';
+      nameInput.style.cssText =
+        'flex:1;min-width:160px;padding:6px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;font-size:13px;';
+
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.className = 'btn-primary';
+      applyBtn.textContent = '反映';
+      applyBtn.style.cssText = 'padding:6px 12px;font-size:12px;';
+
+      const commitSpotEdit = () => {
+        const nextName = nameInput.value.trim();
+        if (!nextName) {
+          nameInput.focus();
+          return;
+        }
+        spot.type = typeSelect.value || 'landmark';
+        spot.name = nextName;
+        if (window.__VOYAGE_EDIT_CONTEXT__) {
+          window.__VOYAGE_EDIT_CONTEXT__.editingSpotKey = null;
+        }
+        renderSpotsEditor(spots, photos);
+        renderStandalonePhotosEditor(photos, spots);
+      };
+
+      applyBtn.addEventListener('click', commitSpotEdit);
+      nameInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitSpotEdit();
+        }
+      });
+
+      editorRow.append(typeSelect, nameInput, applyBtn);
+      li.appendChild(editorRow);
+    }
 
     if (spot.photos.length) {
       const grid = document.createElement('div');
@@ -513,6 +601,7 @@ export async function initEditMode() {
     spots,
     photos,
     deletedPhotoUrls,
+    editingSpotKey: null,
     rerender
   };
 
