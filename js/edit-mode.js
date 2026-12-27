@@ -325,6 +325,17 @@ function renderStandalonePhotosEditor(photos, spots) {
   });
 }
 
+function ensureOptionExists(selectEl, value, label = value) {
+  if (!selectEl || !value) return;
+  const exists = Array.from(selectEl.options || []).some((opt) => opt.value === value);
+  if (!exists) {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = label;
+    selectEl.appendChild(opt);
+  }
+}
+
 function applyDateToSelects(rawDate, prefix) {
   if (!rawDate) return;
   const m = String(rawDate).trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
@@ -339,14 +350,17 @@ function applyDateToSelects(rawDate, prefix) {
   const hEl = document.getElementById(prefix);
 
   if (yEl) {
+    ensureOptionExists(yEl, y, `${y}年`);
     yEl.value = y;
     yEl.dispatchEvent(new Event('change', { bubbles: true }));
   }
   if (mEl) {
+    ensureOptionExists(mEl, mo, `${Number(mo)}月`);
     mEl.value = mo;
     mEl.dispatchEvent(new Event('change', { bubbles: true }));
   }
   if (dEl) {
+    ensureOptionExists(dEl, d, `${Number(d)}日`);
     dEl.value = d;
     dEl.dispatchEvent(new Event('change', { bubbles: true }));
   }
@@ -355,6 +369,22 @@ function applyDateToSelects(rawDate, prefix) {
   }
 }
 
+function applyCompanions(rawCompanions) {
+  const compInput = document.getElementById('companions');
+  if (!compInput || !rawCompanions) return;
+  if (document.getElementById('companion-chip-list')?.children.length) return;
+
+  compInput.value = String(rawCompanions);
+  const addBtn = compInput.parentElement?.querySelector('.companion-add-btn');
+  if (addBtn) {
+    addBtn.click();
+  } else {
+    compInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }
+}
+
+let isEditListenersBound = false;
+
 export async function initEditMode() {
   const params = new URLSearchParams(window.location.search);
   if (params.get('mode') !== 'edit') return;
@@ -362,6 +392,7 @@ export async function initEditMode() {
   const scope = params.get('scope') === 'visit' ? 'visit' : 'city';
   const idParam = (params.get('id') || '').trim();
   const keyParam = (params.get('key') || '').trim();
+  const cityNameParam = (params.get('city_name') || '').trim();
   const visitIdParam = (params.get('visit_id') || '').trim();
   const visitIndexParam = params.get('visit_index');
 
@@ -373,10 +404,16 @@ export async function initEditMode() {
   const heading = document.querySelector('.add-header h2');
   if (heading) heading.textContent = scope === 'visit' ? '訪問記録を編集' : '旅行記録を編集';
 
-  const travelData = await loadTravelData('../data.json', { forceRefresh: true }).catch(() => null);
-  const city = (travelData?.cities || []).find(
-    (c) => (keyParam && getCityDedupKey(c) === keyParam) || (idParam && String(c.city_id) === idParam)
-  );
+  let travelData = await loadTravelData('../data.json', { forceRefresh: true }).catch(() => null);
+  if (!travelData?.cities?.length) {
+    travelData = await loadTravelData('../data.json').catch(() => null);
+  }
+
+  const cities = travelData?.cities || [];
+  const city =
+    cities.find((c) => keyParam && getCityDedupKey(c) === keyParam) ||
+    cities.find((c) => idParam && String(c.city_id) === idParam) ||
+    cities.find((c) => cityNameParam && String(c.city_name || '').trim() === cityNameParam);
   if (!city) return;
 
   const countryObj = (travelData?.countries || []).find(
@@ -438,74 +475,101 @@ export async function initEditMode() {
   const setVal = (id, v) => {
     const el = document.getElementById(id);
     if (el && v !== undefined && v !== null && v !== '') {
+      if (el.tagName === 'SELECT') {
+        ensureOptionExists(el, String(v));
+      }
       el.value = String(v);
       el.dispatchEvent(new Event('change', { bubbles: true }));
     }
   };
-  setVal('country_code', city.country_code);
-  setVal('country_name', city.country_name || countryObj?.country_name || '');
-  setVal('country_name_en', city.country_name_en || countryObj?.country_name_en || '');
-  setVal('state', city.state);
-  setVal('state_en', city.state_en);
-  setVal('city_name', city.city_name);
-  setVal('city_name_en', city.city_name_en);
-  setVal('lat', city.lat);
-  setVal('lng', city.lng);
-  setVal('summary', source?.summary);
-  applyDateToSelects(source?.visit_start, 'visit_start');
-  applyDateToSelects(source?.visit_end, 'visit_end');
 
-  const compInput = document.getElementById('companions');
-  if (compInput && source?.companions && !document.getElementById('companion-chip-list')?.children.length) {
-    compInput.value = String(source.companions);
-    const addBtn = compInput.parentElement?.querySelector('.companion-add-btn');
-    if (addBtn) {
-      addBtn.click();
-    } else {
-      compInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    }
-  }
+  const applyAllFields = () => {
+    setVal('country_code', city.country_code);
+    setVal('country_name', city.country_name || countryObj?.country_name || '');
+    setVal('country_name_en', city.country_name_en || countryObj?.country_name_en || '');
+    setVal('state', city.state);
+    setVal('state_en', city.state_en);
+    setVal('city_name', city.city_name);
+    setVal('city_name_en', city.city_name_en);
+    setVal('lat', city.lat);
+    setVal('lng', city.lng);
+    setVal('summary', source?.summary);
+    applyDateToSelects(source?.visit_start, 'visit_start');
+    applyDateToSelects(source?.visit_end, 'visit_end');
+    applyCompanions(source?.companions);
+  };
 
+  applyAllFields();
   rerender();
 
-  const photosInput = document.getElementById('photos');
-  photosInput?.addEventListener(
-    'change',
-    async (e) => {
-      e.stopImmediatePropagation();
-      const added = await readFilesAsDataUrls(photosInput.files);
-      if (added.length) {
-        added.forEach((item) => deletedPhotoUrls.delete(extractPhotoUrl(item)));
-        photos.push(...added);
-        rerender();
-      }
-      photosInput.value = '';
-    },
-    true
-  );
+  // モバイルブラウザの初期化順・再描画タイミングで上書きされるのを防ぐ
+  requestAnimationFrame(() => {
+    applyAllFields();
+    rerender();
+  });
+  window.setTimeout(() => {
+    applyAllFields();
+    rerender();
+  }, 150);
 
-  const addSpotBtn = document.getElementById('btn-add-spot');
-  addSpotBtn?.addEventListener(
-    'click',
-    (e) => {
-      e.stopImmediatePropagation();
-      const selectEl = document.getElementById('spot_type');
-      const nameEl = document.getElementById('spot_name');
-      const name = nameEl?.value.trim();
-      if (!name) return;
-      const type = selectEl?.value || 'landmark';
-      spots.push({
-        spot_id: `spot_${Date.now()}_${spots.length}`,
-        type,
-        name,
-        memo: '',
-        photos: []
-      });
-      if (nameEl) nameEl.value = '';
-      rerender();
-    },
-    true
-  );
+  if (!isEditListenersBound) {
+    isEditListenersBound = true;
+
+    const photosInput = document.getElementById('photos');
+    photosInput?.addEventListener(
+      'change',
+      async (e) => {
+        e.stopImmediatePropagation();
+        const ctx = window.__VOYAGE_EDIT_CONTEXT__;
+        if (!ctx) return;
+        const added = await readFilesAsDataUrls(photosInput.files);
+        if (added.length) {
+          added.forEach((item) => ctx.deletedPhotoUrls.delete(extractPhotoUrl(item)));
+          ctx.photos.push(...added);
+          ctx.rerender();
+        }
+        photosInput.value = '';
+      },
+      true
+    );
+
+    const addSpotBtn = document.getElementById('btn-add-spot');
+    addSpotBtn?.addEventListener(
+      'click',
+      (e) => {
+        e.stopImmediatePropagation();
+        const ctx = window.__VOYAGE_EDIT_CONTEXT__;
+        if (!ctx) return;
+        const selectEl = document.getElementById('spot_type');
+        const nameEl = document.getElementById('spot_name');
+        const name = nameEl?.value.trim();
+        if (!name) return;
+        const type = selectEl?.value || 'landmark';
+        ctx.spots.push({
+          spot_id: `spot_${Date.now()}_${ctx.spots.length}`,
+          type,
+          name,
+          memo: '',
+          photos: []
+        });
+        if (nameEl) nameEl.value = '';
+        ctx.rerender();
+      },
+      true
+    );
+  }
 }
 
-initEditMode();
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => {
+    void initEditMode();
+  });
+} else {
+  void initEditMode();
+}
+
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) {
+    void initEditMode();
+  }
+});
