@@ -21,6 +21,38 @@ const normalizeDiacritics = (s) =>
     .replace(/Ō/g, 'O')
     .trim();
 
+// よくある海外都市・観光地の別名（日本語入力で国内同名地名に負けるのを防ぐ）
+const OVERSEAS_CITY_ALIASES = {
+  バンコク: ['Bangkok Thailand', 'Bangkok', 'กรุงเทพมหานคร'],
+  チェンマイ: ['Chiang Mai Thailand', 'Chiang Mai'],
+  チェンライ: ['Chiang Rai Thailand', 'Chiang Rai'],
+  プーケット: ['Phuket Thailand', 'Phuket'],
+  パタヤ: ['Pattaya Thailand', 'Pattaya'],
+  セブ: ['Cebu City Philippines', 'Cebu'],
+  マニラ: ['Manila Philippines', 'Manila'],
+  ソウル: ['Seoul South Korea', 'Seoul'],
+  釜山: ['Busan South Korea', 'Busan'],
+  済州: ['Jeju South Korea', 'Jeju'],
+  台北: ['Taipei Taiwan', 'Taipei'],
+  高雄: ['Kaohsiung Taiwan', 'Kaohsiung'],
+  シンガポール: ['Singapore'],
+  クアラルンプール: ['Kuala Lumpur Malaysia', 'Kuala Lumpur'],
+  ハノイ: ['Hanoi Vietnam', 'Hanoi'],
+  ホーチミン: ['Ho Chi Minh City Vietnam', 'Saigon'],
+  ダナン: ['Da Nang Vietnam', 'Da Nang'],
+  バリ: ['Bali Indonesia', 'Denpasar Bali'],
+  ジャカルタ: ['Jakarta Indonesia', 'Jakarta'],
+  ロンドン: ['London United Kingdom', 'London'],
+  パリ: ['Paris France', 'Paris'],
+  ローマ: ['Rome Italy', 'Roma'],
+  バルセロナ: ['Barcelona Spain', 'Barcelona'],
+  マドリード: ['Madrid Spain', 'Madrid'],
+  ニューヨーク: ['New York United States', 'New York City'],
+  ロサンゼルス: ['Los Angeles United States', 'Los Angeles'],
+  ホノルル: ['Honolulu Hawaii', 'Honolulu'],
+  シドニー: ['Sydney Australia', 'Sydney']
+};
+
 const STREET_OR_BLOCK_RE =
   /(通り|線|通路|自由通路|地下街|構内|バイパス|IC|ランプ|番地|号|丁目|\b\d{2,}\b)/i;
 
@@ -151,8 +183,12 @@ export function formatCandidateLabel(item, preferJa = true) {
 }
 
 const getQueryMatchBoost = (item, query = '') => {
-  const qNorm = normalizeDiacritics(query).toLowerCase();
+  const qRaw = String(query || '').trim();
+  const qNorm = normalizeDiacritics(qRaw).toLowerCase();
   if (!qNorm) return 0;
+
+  const aliases = OVERSEAS_CITY_ALIASES[qRaw] || [];
+  const aliasNorms = aliases.map((a) => normalizeDiacritics(a).toLowerCase());
 
   const addr = item?.address || {};
   const nd = item?.namedetails || {};
@@ -160,6 +196,7 @@ const getQueryMatchBoost = (item, query = '') => {
     item?.name,
     nd['name:ja'],
     nd['name:en'],
+    addr.city,
     addr.state,
     addr.province,
     addr.region,
@@ -168,7 +205,8 @@ const getQueryMatchBoost = (item, query = '') => {
     .map((v) => normalizeDiacritics(v).toLowerCase())
     .filter(Boolean);
 
-  if (names.some((n) => n === qNorm)) return 55;
+  if (names.some((n) => n === qNorm)) return 65;
+  if (aliasNorms.some((a) => names.some((n) => n.startsWith(a.split(' ')[0])))) return 55;
   if (names.some((n) => n.startsWith(qNorm))) return 38;
   if (names.some((n) => n.includes(qNorm))) return 18;
   return 0;
@@ -177,10 +215,14 @@ const getQueryMatchBoost = (item, query = '') => {
 const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {
   if (!Array.isArray(list) || !list.length) return [];
 
+  const qRaw = String(query || '').trim();
+  const isAliasQuery = Boolean(OVERSEAS_CITY_ALIASES[qRaw]);
+
   const scored = list.map((item) => {
     const cls = String(item?.class || item?.category || '').toLowerCase();
     const type = String(item?.type || item?.addresstype || '').toLowerCase();
     const addr = item?.address || {};
+    const cc = String(addr.country_code || '').toUpperCase();
     const tier = getCandidateTier(item);
     const isNoise = isFineGrainNoise(item);
     const isFacility = isFacilityCandidate(item);
@@ -190,15 +232,20 @@ const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {
     const matchBoost = getQueryMatchBoost(item, query);
 
     let score = 0;
-    if (tier === 'region') score += 90;
-    else if (tier === 'city') score += 60;
+    if (tier === 'region') score += 75;
+    else if (tier === 'city') score += 80;
     else score += 25;
 
     if (type === 'city' || type === 'administrative') score += 20;
-    if (preferJa && hasJa) score += 25;
+    if (preferJa && hasJa) score += 20;
     if (cls === 'boundary' || cls === 'place') score += 20;
     if (tier === 'region' && (addr.state || addr.province || addr.region)) score += 15;
-    score += imp * 45;
+
+    // 海外都市エイリアス検索時は、日本の同名・類似表記より海外本命を優先
+    if (isAliasQuery && cc && cc !== 'JP') score += 45;
+    if (isAliasQuery && cc === 'JP' && matchBoost < 50) score -= 45;
+
+    score += imp * 55;
     score += matchBoost;
     if (isFacility) score -= 250;
     if (isNoise) score -= 200;
@@ -237,7 +284,7 @@ const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {
     const scoreDiff = (Number(b?._rankScore) || 0) - (Number(a?._rankScore) || 0);
     if (Math.abs(scoreDiff) >= 12) return scoreDiff;
 
-    const tierOrder = { region: 0, city: 1, other: 2 };
+    const tierOrder = { city: 0, region: 1, other: 2 };
     const ta = tierOrder[getCandidateTier(a)] ?? 9;
     const tb = tierOrder[getCandidateTier(b)] ?? 9;
     if (ta !== tb) return ta - tb;
@@ -358,21 +405,24 @@ export async function searchPlaces(rawQuery) {
   const cacheKey = `${preferJa ? 'ja' : 'en'}|${normalizeDiacritics(q).toLowerCase()}`;
   if (searchCache.has(cacheKey)) return searchCache.get(cacheKey);
 
-  const queries = [q];
+  const aliasQueries = OVERSEAS_CITY_ALIASES[q] || [];
+  const queries = [...aliasQueries, q];
+
   if (/(諸島|列島)$/.test(q)) {
     queries.push(`${q.replace(/(諸島|列島)$/, '')}島`, q.replace(/(諸島|列島)$/, ''));
   }
   if (/島$/.test(q) && q.length > 1) queries.push(q.replace(/島$/, ''));
-  if (preferJa && !/[都道府県]$/.test(q) && q.length >= 2) {
+  if (preferJa && !aliasQueries.length && /[都道府県]$/.test(q) && q.length >= 2) {
     queries.push(`${q}県`, `${q}府`, `${q}都`);
   }
 
   const collected = [];
 
-  for (const query of [...new Set(queries)].slice(0, 3)) {
+  for (const query of [...new Set(queries)].slice(0, 4)) {
+    const queryPreferJa = hasCjk(query);
     try {
-      let list = await fetchNominatimSearch(query, preferJa ? 'ja' : 'en', '');
-      if (!list.length && preferJa) {
+      let list = await fetchNominatimSearch(query, queryPreferJa ? 'ja' : 'en', '');
+      if (!list.length && queryPreferJa) {
         list = await fetchNominatimSearch(query, 'en', '');
       }
       if (list.length) collected.push(...list);
@@ -387,22 +437,19 @@ export async function searchPlaces(rawQuery) {
 
   if (broadCount < 2) {
     try {
-      const stateList = await fetchNominatimSearch(
-        preferJa && !/[都道府県]$/.test(q) ? `${q}県` : q,
-        preferJa ? 'ja' : 'en',
-        'state'
-      );
+      const fallbackQuery = aliasQueries[0] || (preferJa && /[都道府県]$/.test(q) ? `${q}県` : q);
+      const stateList = await fetchNominatimSearch(fallbackQuery, preferJa ? 'ja' : 'en', '');
       if (stateList.length) collected.push(...stateList);
     } catch (_) {}
     try {
-      const photonMapped = await fetchPhotonMapped(q);
+      const photonMapped = await fetchPhotonMapped(aliasQueries[0] || q);
       if (photonMapped.length) collected.push(...photonMapped);
     } catch (_) {}
   }
 
   if (collected.length < 3) {
     try {
-      const photonMapped = await fetchPhotonMapped(q);
+      const photonMapped = await fetchPhotonMapped(aliasQueries[0] || q);
       if (photonMapped.length) collected.push(...photonMapped);
     } catch (_) {}
   }
