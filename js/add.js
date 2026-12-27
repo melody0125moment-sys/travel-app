@@ -28,8 +28,11 @@ const SPOT_TYPE_LABELS = {
   other: 'その他'
 };
 
-const PHOTO_CHUNK_SIZE = 15;
+const PHOTO_CHUNK_SIZE = 4;
 const TOTAL_PHOTO_LIMIT = 200;
+const REQUEST_ID_STORAGE_KEY = 'voyage_submit_request_guard_v2';
+const REQUEST_ID_TTL_MS = 30 * 60 * 1000;
+const MAX_RETRY_PER_REQUEST = 3;
 
 const state = {
   spots: [],
@@ -37,11 +40,103 @@ const state = {
   companions: []
 };
 
+let isSubmitting = false;
+let activeSubmitRequestId = '';
+let activeSubmitVisitId = '';
+
 const form = document.getElementById('record-form');
 const statusMsg = document.getElementById('status-msg');
 const geocodeInput = document.getElementById('geocode_query');
 if (geocodeInput && !geocodeInput.placeholder) {
   geocodeInput.placeholder = '日本語または英語で検索してください';
+}
+
+function createRequestId(prefix = 'req') {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function readGuardStore() {
+  try {
+    const raw = sessionStorage.getItem(REQUEST_ID_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function writeGuardStore(store) {
+  try {
+    sessionStorage.setItem(REQUEST_ID_STORAGE_KEY, JSON.stringify(store));
+  } catch (_) {}
+}
+
+function getOrCreateSubmissionState(fingerprint, isEdit, editCtx) {
+  const now = Date.now();
+  const store = readGuardStore();
+
+  Object.keys(store).forEach((k) => {
+    if (!store[k]?.updatedAt || now - store[k].updatedAt > REQUEST_ID_TTL_MS) {
+      delete store[k];
+    }
+  });
+
+  const existing = store[fingerprint];
+  const fallbackVisitId =
+    (isEdit && (editCtx?.visit?.visit_id || editCtx?.visit?.id)) ||
+    activeSubmitVisitId ||
+    existing?.visitId ||
+    `v_${now}`;
+
+  const requestId =
+    activeSubmitRequestId ||
+    existing?.requestId ||
+    createRequestId(isEdit ? 'edit' : 'create');
+
+  const baseSent = Boolean(existing?.baseSent);
+  const completedChunks = Array.isArray(existing?.completedChunks)
+    ? Array.from(new Set(existing.completedChunks.map((n) => Number(n)).filter(Number.isFinite)))
+    : [];
+
+  activeSubmitRequestId = requestId;
+  activeSubmitVisitId = fallbackVisitId;
+
+  store[fingerprint] = {
+    requestId,
+    visitId: fallbackVisitId,
+    baseSent,
+    completedChunks,
+    updatedAt: now
+  };
+  writeGuardStore(store);
+
+  return { requestId, visitId: fallbackVisitId, baseSent, completedChunks };
+}
+
+function updateSubmissionProgress(fingerprint, patch) {
+  if (!fingerprint) return;
+  const store = readGuardStore();
+  const current = store[fingerprint] || {};
+  store[fingerprint] = {
+    ...current,
+    ...patch,
+    updatedAt: Date.now()
+  };
+  writeGuardStore(store);
+}
+
+function clearSubmissionGuard(fingerprint) {
+  activeSubmitRequestId = '';
+  activeSubmitVisitId = '';
+  const store = readGuardStore();
+  if (fingerprint && store[fingerprint]) {
+    delete store[fingerprint];
+    writeGuardStore(store);
+  }
 }
 
 function setStatus(text, isError = false) {
@@ -316,7 +411,11 @@ function chunkArray(list, size) {
   return chunks;
 }
 
-async function postToGas(payloadObj, timeoutMs = 45000) {
+function sleep(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function postToGasOnce(payloadObj, timeoutMs = 45000) {
   const payload = JSON.stringify(payloadObj);
   const payloadBytes = new Blob([payload]).size;
   const useKeepalive = payloadBytes < 60000;
@@ -335,6 +434,23 @@ async function postToGas(payloadObj, timeoutMs = 45000) {
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+async function postToGas(payloadObj, { timeoutMs = 45000, onRetry = null } = {}) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= MAX_RETRY_PER_REQUEST; attempt += 1) {
+    try {
+      await postToGasOnce(payloadObj, timeoutMs);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= MAX_RETRY_PER_REQUEST) break;
+      const waitMs = 1500 * Math.pow(2, attempt - 1);
+      onRetry?.(attempt, waitMs);
+      await sleep(waitMs);
+    }
+  }
+  throw lastErr;
 }
 
 // 年月日セレクト初期化
@@ -568,6 +684,8 @@ form?.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (form) form.dataset.handledByAppSubmit = '1';
 
+  if (isSubmitting) return;
+
   const editCtx = window.__VOYAGE_EDIT_CONTEXT__ || null;
   const isEdit = Boolean(editCtx && editCtx.mode === 'edit');
   const editScope = editCtx?.scope === 'visit' ? 'visit' : 'city';
@@ -575,6 +693,7 @@ form?.addEventListener('submit', async (e) => {
 
   const submitBtn = form.querySelector('button[type="submit"]');
   const originalBtnText = submitBtn?.textContent || (isEdit ? '変更する' : '保存する');
+  isSubmitting = true;
   if (submitBtn) {
     submitBtn.disabled = true;
     submitBtn.textContent = isEdit ? '変更中...' : '保存中...';
@@ -624,10 +743,6 @@ form?.addEventListener('submit', async (e) => {
     (isEdit && editCtx?.city?.city_id) ||
     `${countryCode}_${cityNameEn || cityName}`.toLowerCase().replace(/\s+/g, '_');
 
-  const visitId =
-    (isEdit && (editCtx?.visit?.visit_id || editCtx?.visit?.id)) ||
-    `v_${Date.now()}`;
-
   const cityEntry = {
     city_id: cityId,
     country_code: countryCode,
@@ -662,6 +777,7 @@ form?.addEventListener('submit', async (e) => {
     const msg = `登録できる写真は全体で${TOTAL_PHOTO_LIMIT}枚までです。（現在${totalPhotos}枚）`;
     setStatus(`！${msg}`, true);
     showPhotoLimitModal(msg);
+    isSubmitting = false;
     if (submitBtn) {
       submitBtn.disabled = false;
       submitBtn.textContent = originalBtnText;
@@ -669,89 +785,141 @@ form?.addEventListener('submit', async (e) => {
     return;
   }
 
+  const submissionFingerprint = JSON.stringify({
+    mode: isEdit ? `edit:${editScope}:${cityId}:${editCtx?.visitIndex ?? ''}` : `create:${cityId}`,
+    visitStart,
+    visitEnd,
+    companionsText,
+    summaryText,
+    photoIds: sheetPhotos.map((p) => p.photo_id || p.url)
+  });
+
+  const guard = getOrCreateSubmissionState(submissionFingerprint, isEdit, editCtx);
+  const { requestId, visitId } = guard;
+  let baseSent = guard.baseSent;
+  const completedSet = new Set(guard.completedChunks);
+
   if (GAS_API_URL) {
     const chunks = chunkArray(sheetPhotos, PHOTO_CHUNK_SIZE);
-    const firstChunk = chunks[0] || [];
     const baseAction = isEdit
       ? editScope === 'visit'
         ? 'updateVisit'
         : 'updateCity'
       : 'createRecord';
 
-    let sentPhotos = 0;
+    let sentPhotos = chunks.reduce(
+      (sum, chunk, idx) => (completedSet.has(idx) ? sum + chunk.length : sum),
+      0
+    );
 
     try {
-      setStatus(
-        isEdit
-          ? `「${cityName}」の変更を保存しています（合計 ${firstChunk.length}/${totalPhotos} 枚）`
-          : `「${cityName}」を保存しています（合計 ${firstChunk.length}/${totalPhotos} 枚）`
-      );
+      if (!baseSent) {
+        setStatus(
+          isEdit
+            ? `「${cityName}」の変更情報を保存しています（写真 ${totalPhotos} 枚を準備中）`
+            : `「${cityName}」の記録を保存しています（写真 ${totalPhotos} 枚を準備中）`
+        );
 
-      await postToGas({
-        action: baseAction,
-        is_edit: isEdit,
-        edit_scope: isEdit ? editScope : 'create',
-        visit_index: isEdit ? editCtx?.visitIndex ?? null : null,
-        skip_delete: false,
-        country: {
-          country_code: countryCode,
-          country_name: countryName || countryCode,
-          country_name_en: countryNameEn,
-          region: regionText,
-          memo: '',
-          lat: '',
-          lng: ''
-        },
-        city: cityEntry,
-        visit: {
-          visit_id: visitId,
-          visit_start: visitStart,
-          visit_end: visitEnd,
-          companions: companionsText,
-          highlights: '',
-          summary: summaryText
-        },
-        spots: mergedSpots,
-        photos: firstChunk
-      });
+        await postToGas(
+          {
+            action: baseAction,
+            request_id: requestId,
+            is_edit: isEdit,
+            edit_scope: isEdit ? editScope : 'create',
+            visit_index: isEdit ? editCtx?.visitIndex ?? null : null,
+            skip_delete: false,
+            country: {
+              country_code: countryCode,
+              country_name: countryName || countryCode,
+              country_name_en: countryNameEn,
+              region: regionText,
+              memo: '',
+              lat: '',
+              lng: ''
+            },
+            city: cityEntry,
+            visit: {
+              visit_id: visitId,
+              visit_start: visitStart,
+              visit_end: visitEnd,
+              companions: companionsText,
+              highlights: '',
+              summary: summaryText
+            },
+            spots: mergedSpots,
+            photos: []
+          },
+          {
+            timeoutMs: 30000,
+            onRetry: (attempt, waitMs) => {
+              setStatus(
+                `通信が不安定なため再試行しています（${attempt}/${MAX_RETRY_PER_REQUEST - 1}回目・${Math.round(waitMs / 1000)}秒後）`
+              );
+            }
+          }
+        );
 
-      sentPhotos = firstChunk.length;
-
-      for (let i = 1; i < chunks.length; i += 1) {
-        const chunk = chunks[i];
-        const nextCount = Math.min(sentPhotos + chunk.length, totalPhotos);
-        setStatus(`写真をアルバムに反映しています（合計 ${nextCount}/${totalPhotos} 枚）`);
-
-        await postToGas({
-          action: 'appendPhotos',
-          is_edit: isEdit,
-          edit_scope: isEdit ? editScope : 'create',
-          skip_delete: true,
-          city_id: cityId,
-          visit_id: visitId,
-          city: cityEntry,
-          visit: { visit_id: visitId },
-          spots: mergedSpots,
-          photos: chunk
-        });
-
-        sentPhotos = nextCount;
+        baseSent = true;
+        updateSubmissionProgress(submissionFingerprint, { baseSent: true });
       }
 
+      for (let i = 0; i < chunks.length; i += 1) {
+        if (completedSet.has(i)) continue;
+        const chunk = chunks[i];
+        const nextCount = Math.min(sentPhotos + chunk.length, totalPhotos);
+        setStatus(`写真をアルバムに反映しています（${nextCount}/${totalPhotos} 枚）`);
+
+        await postToGas(
+          {
+            action: 'appendPhotos',
+            request_id: requestId,
+            chunk_index: i,
+            is_edit: isEdit,
+            edit_scope: isEdit ? editScope : 'create',
+            skip_delete: true,
+            city_id: cityId,
+            visit_id: visitId,
+            city: cityEntry,
+            visit: { visit_id: visitId },
+            spots: mergedSpots,
+            photos: chunk
+          },
+          {
+            timeoutMs: 45000,
+            onRetry: (attempt, waitMs) => {
+              setStatus(
+                `写真送信を再試行中（${nextCount}/${totalPhotos} 枚・${attempt}/${MAX_RETRY_PER_REQUEST - 1}回目・${Math.round(waitMs / 1000)}秒後）`
+              );
+            }
+          }
+        );
+
+        completedSet.add(i);
+        sentPhotos = nextCount;
+        updateSubmissionProgress(submissionFingerprint, {
+          baseSent: true,
+          completedChunks: Array.from(completedSet)
+        });
+      }
+
+      clearSubmissionGuard(submissionFingerprint);
       markSheetRefresh(cityId);
     } catch (err) {
       console.warn('GAS送信スキップ/失敗:', err);
       markSheetRefresh(cityId);
+      isSubmitting = false;
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.textContent = originalBtnText;
       }
       setStatus(
-        `写真の保存が途中で止まりました（合計 ${sentPhotos}/${totalPhotos} 枚まで反映済み）。通信を確かめてもう一度お試しください。`,
+        `通信が途切れて途中で止まりました（${sentPhotos}/${totalPhotos} 枚まで送信済み）。電波が戻ったらもう一度押すと続きから送ります。`,
         true
       );
       return;
     }
+  } else {
+    clearSubmissionGuard(submissionFingerprint);
   }
 
   markSheetRefresh(cityId);
