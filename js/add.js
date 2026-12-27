@@ -29,7 +29,7 @@ const SPOT_TYPE_LABELS = {
 };
 
 const PHOTO_CHUNK_SIZE = 15;
-const PHOTO_CHUNK_MAX_BYTES = 1.8 * 1024 * 1024;
+const PHOTO_CHUNK_MAX_BYTES = 12 * 1024 * 1024;
 const TOTAL_PHOTO_LIMIT = 200;
 const REQUEST_ID_STORAGE_KEY = 'voyage_submit_request_guard_v2';
 const REQUEST_ID_TTL_MS = 30 * 60 * 1000;

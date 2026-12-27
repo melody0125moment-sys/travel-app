@@ -1,7 +1,7 @@
 async function loadBitmapOrImage(file) {
   if (typeof createImageBitmap === 'function') {
     try {
-      return await createImageBitmap(file);
+      return await createImageBitmap(file, { imageOrientation: 'from-image' });
     } catch (_) {
       // フォールバックへ
     }
@@ -51,7 +51,10 @@ export async function readImageFile(file, spotId = '') {
     } catch (_) {}
   }
 
-  const dataUrl = canvas.toDataURL('image/webp', 0.65);
+  let dataUrl = canvas.toDataURL('image/webp', 0.65);
+  if (!dataUrl.startsWith('data:image/webp')) {
+    dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+  }
 
   return { url: dataUrl, caption, spot_id: spotId, gps };
 }
