@@ -126,6 +126,19 @@ export function openDeleteModal(target, { currentCity, onSelectTarget }) {
   modal?.classList.remove('hidden');
 }
 
+function findCancelButton(modal) {
+  if (!modal) return null;
+  return (
+    modal.querySelector(
+      '#btn-cancel-delete, [data-cancel-delete], [data-close-delete-modal], [data-dismiss="modal"]'
+    ) ||
+    Array.from(modal.querySelectorAll('button')).find((btn) =>
+      /キャンセル|戻る|閉じる/.test((btn.textContent || '').trim())
+    ) ||
+    null
+  );
+}
+
 export function bindDeleteActions({
   getCurrentCity,
   getPendingTarget,
@@ -138,14 +151,56 @@ export function bindDeleteActions({
   const confirmBtn = document.getElementById('btn-confirm-delete');
   const cityDeleteBtn = document.getElementById('btn-delete-city');
 
+  const closeModal = () => {
+    if (!modal) return;
+    if (confirmBtn?.disabled) return;
+    modal.classList.add('hidden');
+    setPendingTarget?.(null);
+  };
+
   if (cityDeleteBtn && cityDeleteBtn.dataset.boundDelete !== '1') {
     cityDeleteBtn.dataset.boundDelete = '1';
     cityDeleteBtn.addEventListener('click', (e) => {
       e.preventDefault();
-      openDeleteModal({ type: 'city' }, {
-        currentCity: getCurrentCity?.(),
-        onSelectTarget: setPendingTarget
-      });
+      openDeleteModal(
+        { type: 'city' },
+        {
+          currentCity: getCurrentCity?.(),
+          onSelectTarget: setPendingTarget
+        }
+      );
+    });
+  }
+
+  if (modal && modal.dataset.boundClose !== '1') {
+    modal.dataset.boundClose = '1';
+
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) {
+        closeModal();
+        return;
+      }
+
+      const cancelEl = e.target.closest(
+        '#btn-cancel-delete, [data-cancel-delete], [data-close-delete-modal], [data-dismiss="modal"]'
+      );
+      const textBtn = !cancelEl ? e.target.closest('button') : null;
+      const isCancelText =
+        textBtn &&
+        textBtn.id !== 'btn-confirm-delete' &&
+        /キャンセル|戻る|閉じる/.test((textBtn.textContent || '').trim());
+
+      if (cancelEl || isCancelText) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeModal();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+        closeModal();
+      }
     });
   }
 

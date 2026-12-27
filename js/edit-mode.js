@@ -6,7 +6,7 @@ const SPOT_LABELS = {
   landmark: '観光スポット',
   restaurant: 'レストラン',
   cafe: 'カフェ',
-  goods: '雑貨'
+  goods: 'ショッピング'
 };
 
 function extractPhotoUrl(photo) {
@@ -329,15 +329,29 @@ function applyDateToSelects(rawDate, prefix) {
   if (!rawDate) return;
   const m = String(rawDate).trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
   if (!m) return;
+  const y = m[1];
+  const mo = String(Number(m[2])).padStart(2, '0');
+  const d = String(Number(m[3])).padStart(2, '0');
+
   const yEl = document.getElementById(`${prefix}_year`);
   const mEl = document.getElementById(`${prefix}_month`);
   const dEl = document.getElementById(`${prefix}_day`);
   const hEl = document.getElementById(prefix);
-  if (yEl) yEl.value = m[1];
-  if (mEl) mEl.value = String(Number(m[2])).padStart(2, '0');
-  if (dEl) dEl.value = String(Number(m[3])).padStart(2, '0');
+
+  if (yEl) {
+    yEl.value = y;
+    yEl.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  if (mEl) {
+    mEl.value = mo;
+    mEl.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  if (dEl) {
+    dEl.value = d;
+    dEl.dispatchEvent(new Event('change', { bubbles: true }));
+  }
   if (hEl) {
-    hEl.value = `${m[1]}-${String(Number(m[2])).padStart(2, '0')}-${String(Number(m[3])).padStart(2, '0')}`;
+    hEl.value = `${y}-${mo}-${d}`;
   }
 }
 
@@ -444,7 +458,12 @@ export async function initEditMode() {
   const compInput = document.getElementById('companions');
   if (compInput && source?.companions && !document.getElementById('companion-chip-list')?.children.length) {
     compInput.value = String(source.companions);
-    compInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const addBtn = compInput.parentElement?.querySelector('.companion-add-btn');
+    if (addBtn) {
+      addBtn.click();
+    } else {
+      compInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
   }
 
   rerender();

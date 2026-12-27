@@ -7,7 +7,7 @@ const SPOT_LABELS = {
   landmark: '観光スポット',
   restaurant: 'レストラン',
   cafe: 'カフェ',
-  goods: '雑貨'
+  goods: 'ショッピング'
 };
 
 const SOLO_WORDS = new Set(['ひとり', '一人', 'ひとり旅', '一人旅', 'ソロ']);
@@ -20,17 +20,16 @@ const lightbox = initLightbox();
 
 let currentCity = null;
 let currentVisits = [];
-let pendingDeleteTarget = null; // { type: 'city' } | { type: 'visit', visit, displayIndex, element }
+let pendingDeleteTarget = null;
 let isBoundActions = false;
 let lastRenderedSignature = '';
 
 let isSyncingData = false;
 let refreshAbortController = null;
-let activeSyncStatus = null; // { text, state } | null
+let activeSyncStatus = null;
 let hasCheckedPendingSync = false;
 
-// Google Drive 側の同時リクエスト制限 (429 / failed) を抑えるための共有キュー
-const MAX_CONCURRENT_IMG_LOADS = 2;
+const MAX_CONCURRENT_IMG_LOADS = 4;
 const photoLoadQueue = [];
 let activeImgLoads = 0;
 
@@ -50,7 +49,7 @@ function drainPhotoLoadQueue() {
       if (finished) return;
       finished = true;
       activeImgLoads = Math.max(0, activeImgLoads - 1);
-      window.setTimeout(drainPhotoLoadQueue, 60);
+      window.setTimeout(drainPhotoLoadQueue, 30);
     };
 
     try {
@@ -71,7 +70,6 @@ function formatDateLabel(raw) {
   if (!raw) return '';
   const str = String(raw).trim();
 
-  // YYYY-MM-DD / YYYY/MM/DD はタイムゾーン補正なしでそのまま使う
   const ymdMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
   if (ymdMatch) {
     const yyyy = ymdMatch[1];
@@ -80,7 +78,6 @@ function formatDateLabel(raw) {
     return `${yyyy}/${mm}/${dd}`;
   }
 
-  // YYYY-MM / YYYY/MM
   const ymMatch = str.match(/^(\d{4})[-/](\d{1,2})$/);
   if (ymMatch) {
     const yyyy = ymMatch[1];
@@ -91,7 +88,6 @@ function formatDateLabel(raw) {
   const d = new Date(str);
   if (Number.isNaN(d.getTime())) return str;
 
-  // SheetsのDateシリアライズはUTC基準でズレることがあるためJST(+9h)で補正
   const jst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
   const yyyy = jst.getUTCFullYear();
   const mm = String(jst.getUTCMonth() + 1).padStart(2, '0');
@@ -241,10 +237,8 @@ function buildRetryPhotoUrls(originalUrl) {
   if (driveId) {
     const thumbUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w600`;
     const lh3Url = `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId)}`;
-    const ucUrl = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(driveId)}`;
     if (!urls.includes(thumbUrl)) urls.push(thumbUrl);
     if (!urls.includes(lh3Url)) urls.push(lh3Url);
-    if (!urls.includes(ucUrl)) urls.push(ucUrl);
   }
   return urls;
 }
@@ -269,7 +263,7 @@ function appendPhotoCards(grid, photos, fallbackAlt, thumbHeight) {
     img.style.background = 'rgba(30, 41, 59, 0.7)';
 
     const candidates = buildRetryPhotoUrls(p.url);
-    const backoffMs = [1500, 3500, 7000, 12000];
+    const backoffMs = [800, 2000];
     let attempt = 0;
 
     const scheduleLoad = (delayMs = 0) => {
@@ -297,7 +291,7 @@ function appendPhotoCards(grid, photos, fallbackAlt, thumbHeight) {
           img.onerror = () => {
             finishOnce();
             if (attempt >= backoffMs.length) return;
-            const wait = backoffMs[attempt] + Math.floor(Math.random() * 500);
+            const wait = backoffMs[attempt];
             attempt += 1;
             scheduleLoad(wait);
           };
@@ -910,8 +904,8 @@ async function runRefreshLoop() {
   if (labelEl) labelEl.textContent = '中断';
   setTimelineSyncStatus('読み込み中...', 'loading');
 
-  const maxAttempts = 10;
-  const delaysMs = [2000, 3000, 4000, 5000, 6000, 7000, 8000, 8000, 8000];
+  const maxAttempts = 5;
+  const delaysMs = [2000, 3500, 5000, 7000];
   let updated = false;
 
   try {
@@ -937,7 +931,7 @@ async function runRefreshLoop() {
       }
 
       if (attempt < maxAttempts) {
-        await sleepAbortable(delaysMs[attempt - 1] ?? 6000, controller.signal);
+        await sleepAbortable(delaysMs[attempt - 1] ?? 5000, controller.signal);
       }
     }
 
@@ -1130,7 +1124,7 @@ function mountBackToTopButton(threshold = 100) {
     btn.className = 'back-to-top-btn';
     btn.setAttribute('aria-label', '上部に戻る');
     btn.innerHTML =
-  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
+      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
 
     btn.style.position = 'fixed';
     btn.style.right = '20px';
@@ -1203,6 +1197,12 @@ async function init() {
 
 window.addEventListener('pageshow', () => {
   if (refreshAbortController) return;
+  let force = false;
+  try {
+    force = sessionStorage.getItem('voyage_force_refresh') === '1';
+  } catch (_) {}
+  if (!force) return;
+
   isSyncingData = true;
   setTimelineSyncStatus('読み込み中...', 'loading');
   clearTravelDataMemoryCache();

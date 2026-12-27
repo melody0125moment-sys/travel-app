@@ -24,7 +24,7 @@ const SPOT_TYPE_LABELS = {
   landmark: '観光スポット',
   restaurant: 'レストラン',
   cafe: 'カフェ',
-  goods: '雑貨',
+  goods: 'ショッピング',
   other: 'その他'
 };
 
