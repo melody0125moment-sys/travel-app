@@ -25,7 +25,7 @@ export const GAS_API_URL = CONFIG_GAS_API_URL;
 const BLOCKED_PHOTO_HOSTS = new Set(['images.unsplash.com']);
 const MEMORY_CACHE_TTL_MS = 15000;
 const SESSION_CACHE_TTL_MS = 5 * 60 * 1000;
-const GAS_FETCH_TIMEOUT_MS = 5000;
+const GAS_FETCH_TIMEOUT_MS = 15000;
 
 let sheetMemoryCache = {
   data: null,
@@ -384,7 +384,13 @@ export async function fetchSheetTravelData(apiUrl = GAS_API_URL, timeoutMs = GAS
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    const res = await fetch(buildCacheBustedUrl(apiUrl), { cache: 'no-store', signal: ac.signal });
+    const res = await fetch(buildCacheBustedUrl(apiUrl), {
+      method: 'GET',
+      cache: 'no-store',
+      redirect: 'follow',
+      credentials: 'omit',
+      signal: ac.signal
+    });
     if (!res.ok) throw new Error(`GAS fetch failed: ${res.status}`);
     const payload = await res.json();
     if (payload && payload.ok === false) {
@@ -425,6 +431,7 @@ export async function refreshTravelDataInBackground(dataJsonUrl = 'data.json', o
 export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
   const { onBackgroundUpdate, forceRefresh = false } = options;
   const shouldForceRefresh = Boolean(forceRefresh) || consumeForceRefreshFlag();
+  const fallbackCached = sheetMemoryCache.data || readSessionCache();
 
   if (shouldForceRefresh) {
     clearTravelDataMemoryCache();
@@ -456,7 +463,12 @@ export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
         return sheetData;
       }
     } catch (err) {
-      console.warn('GAS 読み込み失敗（data.json へフォールバック）:', err);
+      console.warn('GAS 読み込み失敗（キャッシュ／data.json へフォールバック）:', err);
+      if (fallbackCached && (fallbackCached.cities.length > 0 || fallbackCached.countries.length > 0)) {
+        sheetMemoryCache = { data: fallbackCached, fetchedAt: Date.now() };
+        writeSessionCache(fallbackCached);
+        return fallbackCached;
+      }
     }
   }
 
@@ -467,7 +479,7 @@ export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
     console.warn('data.json 読み込み失敗:', err);
   }
 
-  return { countries: [], cities: [] };
+  return fallbackCached || { countries: [], cities: [] };
 }
 
 function toDayNumber(raw) {
