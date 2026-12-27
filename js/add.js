@@ -844,8 +844,8 @@ form?.addEventListener('submit', async (e) => {
       if (!baseSent) {
         setStatus(
           isEdit
-            ? `「${cityName}」の変更情報を保存しています（写真 ${totalPhotos} 枚を準備中）`
-            : `「${cityName}」の記録を保存しています（写真 ${totalPhotos} 枚を準備中）`
+            ? `「${cityName}」の変更情報を保存しています（写真 ${totalPhotos} 枚を準備中）。完了するまでこの画面を閉じないでください。`
+            : `「${cityName}」の記録を保存しています（写真 ${totalPhotos} 枚を準備中）。完了するまでこの画面を閉じないでください。`
         );
 
         await postToGas(
@@ -879,9 +879,9 @@ form?.addEventListener('submit', async (e) => {
           },
           {
             timeoutMs: 30000,
-            onRetry: (attempt, waitMs) => {
+            onRetry: () => {
               setStatus(
-                `通信が不安定なため再試行しています（${attempt}/${MAX_RETRY_PER_REQUEST - 1}回目・${Math.round(waitMs / 1000)}秒後）`
+                '通信が不安定なため自動で再送信しています。完了するまでこの画面を閉じないでください。'
               );
             }
           }
@@ -895,7 +895,9 @@ form?.addEventListener('submit', async (e) => {
         if (completedSet.has(i)) continue;
         const chunk = chunks[i];
         const nextCount = Math.min(sentPhotos + chunk.length, totalPhotos);
-        setStatus(`写真をアルバムに反映しています（${nextCount}/${totalPhotos} 枚）`);
+        setStatus(
+          `写真を送信しています（${nextCount}/${totalPhotos} 枚）。完了するまでこの画面を閉じないでください。`
+        );
 
         await postToGas(
           {
@@ -914,9 +916,9 @@ form?.addEventListener('submit', async (e) => {
           },
           {
             timeoutMs: 45000,
-            onRetry: (attempt, waitMs) => {
+            onRetry: () => {
               setStatus(
-                `写真送信を再試行中（${nextCount}/${totalPhotos} 枚・${attempt}/${MAX_RETRY_PER_REQUEST - 1}回目・${Math.round(waitMs / 1000)}秒後）`
+                `写真の通信に時間がかかっているため自動で再送信しています（${nextCount}/${totalPhotos} 枚予定）。この画面を閉じないでください。`
               );
             }
           }
@@ -941,7 +943,7 @@ form?.addEventListener('submit', async (e) => {
         submitBtn.textContent = originalBtnText;
       }
       setStatus(
-        `通信が途切れて途中で止まりました（${sentPhotos}/${totalPhotos} 枚まで送信済み）。電波が戻ったらもう一度押すと続きから送ります。`,
+        `通信が途切れたため途中で中断されました（${sentPhotos}/${totalPhotos} 枚まで送信済み）。通信が回復したら、もう一度ボタンを押してください。`,
         true
       );
       return;
@@ -954,8 +956,8 @@ form?.addEventListener('submit', async (e) => {
 
   setStatus(
     isEdit
-      ? `「${cityName}」の変更が終わりました。詳細ページに戻ります…`
-      : `「${cityName}」の保存が終わりました。地球儀に戻ります…`
+      ? `「${cityName}」の変更が完了しました。詳細ページへ移動します…`
+      : `「${cityName}」の保存が完了しました。地球儀へ移動します…`
   );
   window.setTimeout(() => {
     if (isEdit) {
