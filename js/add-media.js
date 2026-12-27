@@ -52,7 +52,7 @@ export async function readImageFile(file, spotId = '') {
   const width = source.width || source.naturalWidth || 1;
   const height = source.height || source.naturalHeight || 1;
 
-  const maxSide = 800;
+  const maxSide = 1280;
   const longest = Math.max(width, height);
   const scale = longest > maxSide ? maxSide / longest : 1;
 
@@ -68,9 +68,9 @@ export async function readImageFile(file, spotId = '') {
     } catch (_) {}
   }
 
-  let dataUrl = canvas.toDataURL('image/webp', 0.65);
+  let dataUrl = canvas.toDataURL('image/webp', 0.78);
   if (!dataUrl.startsWith('data:image/webp')) {
-    dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    dataUrl = canvas.toDataURL('image/jpeg', 0.82);
   }
 
   const originalBytes = Number(file?.size) || 0;
