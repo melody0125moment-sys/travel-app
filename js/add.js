@@ -28,7 +28,8 @@ const SPOT_TYPE_LABELS = {
   other: 'その他'
 };
 
-const PHOTO_CHUNK_SIZE = 4;
+const PHOTO_CHUNK_SIZE = 15;
+const PHOTO_CHUNK_MAX_BYTES = 1.8 * 1024 * 1024;
 const TOTAL_PHOTO_LIMIT = 200;
 const REQUEST_ID_STORAGE_KEY = 'voyage_submit_request_guard_v2';
 const REQUEST_ID_TTL_MS = 30 * 60 * 1000;
@@ -403,11 +404,38 @@ function renderMediaAll() {
   renderPhotoPreviewsUI({ state, onRender: renderMediaAll });
 }
 
-function chunkArray(list, size) {
-  const chunks = [];
-  for (let i = 0; i < list.length; i += size) {
-    chunks.push(list.slice(i, i + size));
+function estimatePhotoBytes(photo) {
+  const url = String(photo?.url || '');
+  if (!url) return 0;
+  if (url.startsWith('data:')) {
+    const commaIdx = url.indexOf(',');
+    const b64 = commaIdx >= 0 ? url.slice(commaIdx + 1) : url;
+    return Math.ceil((b64.length * 3) / 4);
   }
+  return new Blob([url]).size;
+}
+
+function chunkPhotosAdaptive(list, maxItems = PHOTO_CHUNK_SIZE, maxBytes = PHOTO_CHUNK_MAX_BYTES) {
+  const chunks = [];
+  let current = [];
+  let currentBytes = 0;
+
+  for (const item of list) {
+    const itemBytes = estimatePhotoBytes(item);
+    const wouldExceedCount = current.length >= maxItems;
+    const wouldExceedBytes = current.length > 0 && currentBytes + itemBytes > maxBytes;
+
+    if (wouldExceedCount || wouldExceedBytes) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+
+    current.push(item);
+    currentBytes += itemBytes;
+  }
+
+  if (current.length) chunks.push(current);
   return chunks;
 }
 
@@ -800,7 +828,7 @@ form?.addEventListener('submit', async (e) => {
   const completedSet = new Set(guard.completedChunks);
 
   if (GAS_API_URL) {
-    const chunks = chunkArray(sheetPhotos, PHOTO_CHUNK_SIZE);
+    const chunks = chunkPhotosAdaptive(sheetPhotos, PHOTO_CHUNK_SIZE, PHOTO_CHUNK_MAX_BYTES);
     const baseAction = isEdit
       ? editScope === 'visit'
         ? 'updateVisit'
