@@ -73,7 +73,7 @@ function readGuardStore() {
 function writeGuardStore(store) {
   try {
     sessionStorage.setItem(REQUEST_ID_STORAGE_KEY, JSON.stringify(store));
-  } catch (_) {}
+  } catch (_) { }
 }
 
 function getOrCreateSubmissionState(fingerprint, isEdit, editCtx) {
@@ -247,7 +247,7 @@ function markSheetRefresh(cityId) {
         JSON.stringify({ cityId, savedAt: Date.now() })
       );
     }
-  } catch (_) {}
+  } catch (_) { }
 }
 
 function getSpotTypeLabel(spot) {
@@ -753,11 +753,11 @@ form?.addEventListener('submit', async (e) => {
   const mergedSpots = (
     isEdit
       ? rawSpotsSource.map((s, idx) => ({
-          ...s,
-          spot_id: s.spot_id || `spot_${Date.now()}_${idx}`,
-          memo: s.memo ?? '',
-          photos: mergePhotoLists(s.photos, [], s.spot_id || '', deletedUrls)
-        }))
+        ...s,
+        spot_id: s.spot_id || `spot_${Date.now()}_${idx}`,
+        memo: s.memo ?? '',
+        photos: mergePhotoLists(s.photos, [], s.spot_id || '', deletedUrls)
+      }))
       : mergeSpotsWithEditContext(state.spots, [], deletedUrls)
   );
 
@@ -896,7 +896,7 @@ form?.addEventListener('submit', async (e) => {
         const chunk = chunks[i];
         const nextCount = Math.min(sentPhotos + chunk.length, totalPhotos);
         setStatus(
-          `写真を送信しています（${nextCount}/${totalPhotos} 枚）。完了するまでこの画面を閉じないでください。`
+          `写真を送信しています（${nextCount}/${totalPhotos} 枚）。\n完了するまでこの画面を閉じないでください。`
         );
 
         await postToGas(
