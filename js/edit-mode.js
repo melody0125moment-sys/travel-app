@@ -12,19 +12,6 @@ const SPOT_LABELS = {
 const EDIT_SEED_KEY = 'voyage_edit_seed_v1';
 const EDIT_SEED_TTL_MS = 10 * 60 * 1000;
 
-function setEditStatus(msg) {
-  const heading = document.querySelector('.add-header h2');
-  if (!heading) return;
-  let el = document.getElementById('edit-seed-status');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'edit-seed-status';
-    el.style.cssText = 'font-size:11px;color:#94a3b8;margin-top:4px;word-break:break-all;';
-    heading.insertAdjacentElement('afterend', el);
-  }
-  el.textContent = msg;
-}
-
 function readEditSeed({ idParam, keyParam, visitIdParam, visitIndexParam, scope }) {
   try {
     const raw = sessionStorage.getItem(EDIT_SEED_KEY);
@@ -457,7 +444,6 @@ export async function initEditMode() {
 
   let travelData = null;
   let city = seed?.city || null;
-  let citiesCount = 0;
 
   if (!city) {
     travelData = await loadTravelData('../data.json', { forceRefresh: true }).catch(() => null);
@@ -466,16 +452,11 @@ export async function initEditMode() {
     }
 
     const cities = travelData?.cities || [];
-    citiesCount = cities.length;
     city =
       cities.find((c) => keyParam && getCityDedupKey(c) === keyParam) ||
       cities.find((c) => idParam && String(c.city_id) === idParam) ||
       cities.find((c) => cityNameParam && String(c.city_name || '').trim() === cityNameParam);
   }
-
-  setEditStatus(
-    `${seed ? 'seed:hit' : 'seed:miss'} / ${city ? 'city:ok' : 'city:null'} / cities:${citiesCount}`
-  );
   if (!city) return;
 
   const countryObj = (travelData?.countries || []).find(
