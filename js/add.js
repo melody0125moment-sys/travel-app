@@ -28,8 +28,8 @@ const SPOT_TYPE_LABELS = {
   other: 'その他'
 };
 
-const PHOTO_CHUNK_SIZE = 15;
-const PHOTO_CHUNK_MAX_BYTES = 12 * 1024 * 1024;
+const PHOTO_CHUNK_SIZE = 10;
+const PHOTO_CHUNK_MAX_BYTES = 8 * 1024 * 1024;
 const TOTAL_PHOTO_LIMIT = 200;
 const REQUEST_ID_STORAGE_KEY = 'voyage_submit_request_guard_v2';
 const REQUEST_ID_TTL_MS = 30 * 60 * 1000;
@@ -256,6 +256,11 @@ function getSpotTypeLabel(spot) {
   return spot.type_label || SPOT_TYPE_LABELS[spot.type] || spot.type;
 }
 
+function isNewPhotoPayload(photo) {
+  const url = String(photo?.url || '').trim();
+  return url.startsWith('data:image/');
+}
+
 function normalizePhotos(list, fallbackSpotId = '', deletedUrls = null) {
   if (!Array.isArray(list)) return [];
   return list
@@ -475,7 +480,7 @@ async function postToGas(payloadObj, { timeoutMs = 45000, onRetry = null } = {})
     } catch (err) {
       lastErr = err;
       if (attempt >= MAX_RETRY_PER_REQUEST) break;
-      const waitMs = 1500 * Math.pow(2, attempt - 1);
+      const waitMs = 1000 * Math.pow(2, attempt - 1);
       if (attempt >= 2) {
         onRetry?.(attempt, waitMs);
       }
@@ -799,7 +804,12 @@ form?.addEventListener('submit', async (e) => {
       taken_at: p.taken_at || visitStart || ''
     }));
 
+  const uploadPhotos = isEdit
+    ? sheetPhotos.filter((p) => isNewPhotoPayload(p))
+    : sheetPhotos;
+
   const totalPhotos = sheetPhotos.length;
+  const uploadPhotoCount = uploadPhotos.length;
 
   if (totalPhotos > TOTAL_PHOTO_LIMIT) {
     const msg = `登録できる写真は全体で${TOTAL_PHOTO_LIMIT}枚までです。（現在${totalPhotos}枚）`;
@@ -819,7 +829,7 @@ form?.addEventListener('submit', async (e) => {
     visitEnd,
     companionsText,
     summaryText,
-    photoIds: sheetPhotos.map((p) => p.photo_id || p.url)
+    photoIds: uploadPhotos.map((p) => p.photo_id || p.url)
   });
 
   const guard = getOrCreateSubmissionState(submissionFingerprint, isEdit, editCtx);
@@ -828,7 +838,7 @@ form?.addEventListener('submit', async (e) => {
   const completedSet = new Set(guard.completedChunks);
 
   if (GAS_API_URL) {
-    const chunks = chunkPhotosAdaptive(sheetPhotos, PHOTO_CHUNK_SIZE, PHOTO_CHUNK_MAX_BYTES);
+    const chunks = chunkPhotosAdaptive(uploadPhotos, PHOTO_CHUNK_SIZE, PHOTO_CHUNK_MAX_BYTES);
     const baseAction = isEdit
       ? editScope === 'visit'
         ? 'updateVisit'
@@ -844,8 +854,8 @@ form?.addEventListener('submit', async (e) => {
       if (!baseSent) {
         setStatus(
           isEdit
-            ? `「${cityName}」の変更情報を保存しています（写真 ${totalPhotos} 枚を準備中）。完了するまでこの画面を閉じないでください。`
-            : `「${cityName}」の記録を保存しています（写真 ${totalPhotos} 枚を準備中）。完了するまでこの画面を閉じないでください。`
+            ? `「${cityName}」の変更情報を保存しています（新規写真 ${uploadPhotoCount} 枚を準備中）。完了するまでこの画面を閉じないでください。`
+            : `「${cityName}」の記録を保存しています（写真 ${uploadPhotoCount} 枚を準備中）。完了するまでこの画面を閉じないでください。`
         );
 
         await postToGas(
@@ -894,9 +904,9 @@ form?.addEventListener('submit', async (e) => {
       for (let i = 0; i < chunks.length; i += 1) {
         if (completedSet.has(i)) continue;
         const chunk = chunks[i];
-        const nextCount = Math.min(sentPhotos + chunk.length, totalPhotos);
+        const nextCount = Math.min(sentPhotos + chunk.length, uploadPhotoCount);
         setStatus(
-          `写真を送信しています（${nextCount}/${totalPhotos} 枚）。\n完了するまでこの画面を閉じないでください。`
+          `写真を送信しています（${nextCount}/${uploadPhotoCount} 枚）。\n完了するまでこの画面を閉じないでください。`
         );
 
         await postToGas(
@@ -918,7 +928,7 @@ form?.addEventListener('submit', async (e) => {
             timeoutMs: 45000,
             onRetry: () => {
               setStatus(
-                `写真の通信に時間がかかっているため自動で再送信しています（${nextCount}/${totalPhotos} 枚予定）。この画面を閉じないでください。`
+                `写真の通信に時間がかかっているため自動で再送信しています（${nextCount}/${uploadPhotoCount} 枚予定）。この画面を閉じないでください。`
               );
             }
           }
@@ -943,7 +953,7 @@ form?.addEventListener('submit', async (e) => {
         submitBtn.textContent = originalBtnText;
       }
       setStatus(
-        `通信が途切れたため途中で中断されました（${sentPhotos}/${totalPhotos} 枚まで送信済み）。通信が回復したら、もう一度ボタンを押してください。`,
+        `通信が途切れたため途中で中断されました（${sentPhotos}/${uploadPhotoCount} 枚まで送信済み）。通信が回復したら、もう一度ボタンを押してください。`,
         true
       );
       return;
