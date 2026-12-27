@@ -256,11 +256,6 @@ function getSpotTypeLabel(spot) {
   return spot.type_label || SPOT_TYPE_LABELS[spot.type] || spot.type;
 }
 
-function isNewPhotoPayload(photo) {
-  const url = String(photo?.url || '').trim();
-  return url.startsWith('data:image/');
-}
-
 function normalizePhotos(list, fallbackSpotId = '', deletedUrls = null) {
   if (!Array.isArray(list)) return [];
   return list
@@ -490,7 +485,6 @@ async function postToGas(payloadObj, { timeoutMs = 45000, onRetry = null } = {})
   throw lastErr;
 }
 
-// 年月日セレクト初期化
 function initDateSelects() {
   const nowYear = new Date().getFullYear();
   const years = Array.from({ length: 30 }, (_, i) => nowYear - i);
@@ -528,7 +522,6 @@ function initDateSelects() {
   });
 }
 
-// 同行者（1人ずつ追加できるUI）
 function initCompanionsUI() {
   const input = document.getElementById('companions');
   if (!input) return;
@@ -804,10 +797,7 @@ form?.addEventListener('submit', async (e) => {
       taken_at: p.taken_at || visitStart || ''
     }));
 
-  const uploadPhotos = isEdit
-    ? sheetPhotos.filter((p) => isNewPhotoPayload(p))
-    : sheetPhotos;
-
+  const uploadPhotos = sheetPhotos;
   const totalPhotos = sheetPhotos.length;
   const uploadPhotoCount = uploadPhotos.length;
 
@@ -854,7 +844,7 @@ form?.addEventListener('submit', async (e) => {
       if (!baseSent) {
         setStatus(
           isEdit
-            ? `「${cityName}」の変更情報を保存しています（新規写真 ${uploadPhotoCount} 枚を準備中）。完了するまでこの画面を閉じないでください。`
+            ? `「${cityName}」の変更情報を保存しています（写真 ${uploadPhotoCount} 枚を準備中）。完了するまでこの画面を閉じないでください。`
             : `「${cityName}」の記録を保存しています（写真 ${uploadPhotoCount} 枚を準備中）。完了するまでこの画面を閉じないでください。`
         );
 

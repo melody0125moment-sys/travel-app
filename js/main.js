@@ -1036,6 +1036,10 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
   activeCountryCode = nextCountryCode;
   globe.setActiveCountry?.(nextCountryCode);
   const shouldHighlight = panelMode === 'city' && Boolean(matchedCity);
+  if (!matchedCity && panelMode === 'city') {
+    panelMode = 'country';
+    activeCityKey = null;
+  }
   panel.render(buildDataWithCountryFallback(travelData, nextCountryCode), initialCity, {
     highlightCity: shouldHighlight,
     mode: shouldHighlight ? 'city' : 'country'
@@ -1073,6 +1077,11 @@ window.addEventListener('pageshow', (event) => {
     flagged = sessionStorage.getItem('voyage_force_refresh') === '1';
   } catch (_) {}
   if (event.persisted || flagged) {
+    if (flagged) {
+      try {
+        sessionStorage.removeItem('voyage_force_refresh');
+      } catch (_) {}
+    }
     void refreshTravelDataFromSource(true);
   }
 });
