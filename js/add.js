@@ -34,6 +34,7 @@ const TOTAL_PHOTO_LIMIT = 200;
 const REQUEST_ID_STORAGE_KEY = 'voyage_submit_request_guard_v2';
 const REQUEST_ID_TTL_MS = 30 * 60 * 1000;
 const MAX_RETRY_PER_REQUEST = 3;
+const EDIT_SEED_KEY = 'voyage_edit_seed_v1';
 
 const state = {
   spots: [],
@@ -73,7 +74,7 @@ function readGuardStore() {
 function writeGuardStore(store) {
   try {
     sessionStorage.setItem(REQUEST_ID_STORAGE_KEY, JSON.stringify(store));
-  } catch (_) { }
+  } catch (_) {}
 }
 
 function getOrCreateSubmissionState(fingerprint, isEdit, editCtx) {
@@ -239,6 +240,7 @@ function markSheetRefresh(cityId) {
   clearTravelDataMemoryCache();
   try {
     sessionStorage.removeItem('voyage_auto_reloaded_once');
+    sessionStorage.removeItem(EDIT_SEED_KEY);
     sessionStorage.setItem(FORCE_REFRESH_KEY, '1');
     if (cityId) {
       sessionStorage.setItem(FORCE_REFRESH_CITY_KEY, cityId);
@@ -247,7 +249,7 @@ function markSheetRefresh(cityId) {
         JSON.stringify({ cityId, savedAt: Date.now() })
       );
     }
-  } catch (_) { }
+  } catch (_) {}
 }
 
 function getSpotTypeLabel(spot) {
@@ -750,22 +752,18 @@ form?.addEventListener('submit', async (e) => {
 
   const rawSpotsSource = isEdit ? dedupeSpotsList(editCtx.spots || []) : state.spots || [];
 
-  const mergedSpots = (
-    isEdit
-      ? rawSpotsSource.map((s, idx) => ({
+  const mergedSpots = isEdit
+    ? rawSpotsSource.map((s, idx) => ({
         ...s,
         spot_id: s.spot_id || `spot_${Date.now()}_${idx}`,
         memo: s.memo ?? '',
         photos: mergePhotoLists(s.photos, [], s.spot_id || '', deletedUrls)
       }))
-      : mergeSpotsWithEditContext(state.spots, [], deletedUrls)
-  );
+    : mergeSpotsWithEditContext(state.spots, [], deletedUrls);
 
-  const mergedPhotos = (
-    isEdit
-      ? mergePhotoLists(editCtx.photos || [], state.photos || [], '', deletedUrls)
-      : mergePhotoLists([], state.photos, '', deletedUrls)
-  );
+  const mergedPhotos = isEdit
+    ? mergePhotoLists(editCtx.photos || [], state.photos || [], '', deletedUrls)
+    : mergePhotoLists([], state.photos, '', deletedUrls);
 
   const cityId =
     (isEdit && editCtx?.city?.city_id) ||

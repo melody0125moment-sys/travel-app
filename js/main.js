@@ -12,6 +12,7 @@ let activeCountryCode = 'JP';
 let panelMode = 'country'; // 'country' | 'city' | 'external'
 let earthAssetsStarted = false;
 let visitedHighlightMode = false;
+let isRefreshingTravelData = false;
 
 function rebuildCountryIndex(data) {
   const map = new Map();
@@ -965,7 +966,17 @@ function clearReturnQueryParams() {
 }
 
 function applyTravelData(nextData, { isBackground = false } = {}) {
-  travelData = nextData || { countries: [], cities: [] };
+  const incomingCities = Array.isArray(nextData?.cities) ? nextData.cities : [];
+  const incomingCountries = Array.isArray(nextData?.countries) ? nextData.countries : [];
+  const hasCurrentData = (travelData.cities?.length || 0) > 0 || (travelData.countries?.length || 0) > 0;
+  if (incomingCities.length === 0 && incomingCountries.length === 0 && hasCurrentData) {
+    return;
+  }
+
+  travelData = {
+    countries: incomingCountries,
+    cities: incomingCities
+  };
   rebuildCountryIndex(travelData);
   updateVisitedCountryBadge(travelData);
   globe.renderPins(travelData.cities || [], travelData.countries || []);
@@ -1035,6 +1046,36 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
     void globe.loadEarthAssets?.(travelData);
   }
 }
+
+async function refreshTravelDataFromSource(forceRefresh = false) {
+  if (isRefreshingTravelData) return;
+  isRefreshingTravelData = true;
+  try {
+    const latest = await loadTravelData('data.json', {
+      forceRefresh,
+      onBackgroundUpdate: (bgData) => {
+        applyTravelData(bgData, { isBackground: true });
+      }
+    });
+    applyTravelData(latest, { isBackground: false });
+  } finally {
+    isRefreshingTravelData = false;
+  }
+}
+
+window.addEventListener('voyage:force-refresh', () => {
+  void refreshTravelDataFromSource(true);
+});
+
+window.addEventListener('pageshow', (event) => {
+  let flagged = false;
+  try {
+    flagged = sessionStorage.getItem('voyage_force_refresh') === '1';
+  } catch (_) {}
+  if (event.persisted || flagged) {
+    void refreshTravelDataFromSource(true);
+  }
+});
 
 async function init() {
   const initialData = await loadTravelData('data.json', {

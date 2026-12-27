@@ -1225,6 +1225,9 @@ window.addEventListener('pageshow', () => {
   let force = false;
   try {
     force = sessionStorage.getItem('voyage_force_refresh') === '1';
+    if (force) {
+      sessionStorage.removeItem('voyage_force_refresh');
+    }
   } catch (_) { }
   if (!force) return;
 
@@ -1233,15 +1236,26 @@ window.addEventListener('pageshow', () => {
   clearTravelDataMemoryCache();
   void loadTravelData('../data.json', {
     forceRefresh: true
-  }).then((latestData) => {
-    isSyncingData = false;
-    if (latestData) {
-      renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
-    }
-    if (!refreshAbortController) {
-      setTimelineSyncStatus('', 'done');
-    }
-  });
+  })
+    .then((latestData) => {
+      isSyncingData = false;
+      if (latestData) {
+        renderCityData(latestData, { preserveOpenVisits: true, skipIfUnchanged: true });
+      }
+      if (!refreshAbortController) {
+        setTimelineSyncStatus('', 'done');
+      }
+    })
+    .catch((err) => {
+      console.warn('[city] pageshow 再取得に失敗:', err);
+      isSyncingData = false;
+      if (!refreshAbortController) {
+        setTimelineSyncStatus('更新失敗', 'error');
+        window.setTimeout(() => {
+          if (!refreshAbortController) setTimelineSyncStatus('', 'done');
+        }, 1800);
+      }
+    });
 });
 
 init();

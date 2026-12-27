@@ -472,14 +472,25 @@ export async function loadTravelData(dataJsonUrl = 'data.json', options = {}) {
     }
   }
 
+  let fallbackJsonData = null;
   try {
     const res = await fetch(buildCacheBustedUrl(dataJsonUrl), { cache: 'no-store' });
-    if (res.ok) return sanitizeDatasetPayload(await res.json());
+    if (res.ok) {
+      const parsed = sanitizeDatasetPayload(await res.json());
+      if (parsed.cities.length > 0 || parsed.countries.length > 0) {
+        return parsed;
+      }
+      fallbackJsonData = parsed;
+    }
   } catch (err) {
     console.warn('data.json 読み込み失敗:', err);
   }
 
-  return fallbackCached || { countries: [], cities: [] };
+  if (fallbackCached && (fallbackCached.cities.length > 0 || fallbackCached.countries.length > 0)) {
+    return fallbackCached;
+  }
+
+  return fallbackJsonData || { countries: [], cities: [] };
 }
 
 function toDayNumber(raw) {
