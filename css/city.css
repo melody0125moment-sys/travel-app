@@ -1,24 +1,40 @@
-.city-detail-page .top-bar {
-  position: fixed;
-  top: 20px;
-  left: 24px;
-  z-index: 10;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  width: auto;
-  max-width: calc(100% - 48px);
-  margin: 0;
-  padding: 0;
-}
+@media (max-width: 768px) {
+  .city-detail-page .top-bar {
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 40;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    max-width: none;
+    padding: calc(10px + env(safe-area-inset-top)) 12px 12px;
+    background: rgba(6, 13, 31, 0.94);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
 
-.city-detail-page .top-bar .brand,
-.city-detail-page .top-bar .action-buttons {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
+  .city-detail-page .top-bar .brand,
+  .city-detail-page .top-bar .action-buttons {
+    flex: 0 0 auto;
+    width: auto;
+  }
+
+  .city-detail-page .top-bar #btn-back-to-globe,
+  .city-detail-page .top-bar .action-buttons .btn-ghost {
+    flex: 0 0 auto;
+    width: auto;
+    white-space: nowrap;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
+  .city-detail-page .add-page-wrap {
+    padding: calc(70px + env(safe-area-inset-top)) 12px 48px!important;
+    scroll-padding-top: calc(74px + env(safe-area-inset-top));
+  }
 }
 
 .city-detail-page .badge {
@@ -259,25 +275,6 @@
   background: #040814;
 }
 
-@media (max-width: 768px) {
-  .city-detail-page .top-bar {
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 40;
-    max-width: none;
-    padding: calc(10px + env(safe-area-inset-top)) 12px 12px;
-    background: rgba(6, 13, 31, 0.94);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-  }
-
-  .city-detail-page .add-page-wrap {
-    padding: calc(116px + env(safe-area-inset-top)) 12px 48px;
-    scroll-padding-top: calc(116px + env(safe-area-inset-top));
-  }
-}
-
 .location-header-with-actions {
   display: flex;
   align-items: flex-start;
@@ -498,11 +495,4 @@
 .city-detail-page .section-title {
   margin-top: 18px;
   margin-bottom: 8px;
-}
-
-@media (max-width: 768px) {
-  .city-detail-page .add-page-wrap {
-    padding-top: calc(116px + env(safe-area-inset-top));
-    scroll-padding-top: calc(116px + env(safe-area-inset-top));
-  }
 }
