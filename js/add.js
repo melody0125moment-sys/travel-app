@@ -785,46 +785,19 @@ form?.addEventListener('submit', async (e) => {
   const summaryText = String(fd.get('summary') || '').trim();
   const regionText = fd.get('region') || REGION_BY_COUNTRY[countryCode] || 'WORLD';
 
-  const buildPhotoDedupKey = (photo, fallbackIndex = 0) => {
-    const url = String(photo?.url || '').trim();
-    if (!url) return '';
-    if (url.startsWith('data:')) {
-      const commaIdx = url.indexOf(',');
-      const b64 = commaIdx >= 0 ? url.slice(commaIdx + 1) : url;
-      return `data:${b64.length}:${b64.slice(0, 64)}:${b64.slice(-32)}`;
-    }
-    const id = String(photo?.photo_id || photo?.id || '').trim();
-    return id ? `id:${id}` : `url:${url}`;
-  };
-
-  const rawPhotoCandidates = [
-    ...mergedPhotos.map((p) => ({ ...p, spot_id: p?.spot_id || '' })),
-    ...mergedSpots.flatMap((s) =>
-      normalizePhotos(s.photos, s.spot_id || '', deletedUrls).map((p) => ({
-        ...p,
-        spot_id: p?.spot_id || s.spot_id || ''
-      }))
-    )
-  ];
-
-  const photoMap = new Map();
-  rawPhotoCandidates.forEach((p, i) => {
-    const url = String(p?.url || '').trim();
-    if (!url || deletedUrls?.has(url)) return;
-    const normalized = {
+  const spotPhotos = mergedSpots.flatMap((s) =>
+    normalizePhotos(s.photos, s.spot_id || '', deletedUrls)
+  );
+  const sheetPhotos = [...mergedPhotos, ...spotPhotos]
+    .filter((p) => p?.url && !deletedUrls?.has(p.url))
+    .map((p, i) => ({
       photo_id: p.photo_id || `p_${Date.now()}_${i}`,
       spot_id: p.spot_id || '',
-      url,
+      url: p.url,
       caption: p.caption || '',
       taken_at: p.taken_at || visitStart || ''
-    };
-    const key = buildPhotoDedupKey(normalized, i);
-    if (!photoMap.has(key)) {
-      photoMap.set(key, normalized);
-    }
-  });
+    }));
 
-  const sheetPhotos = Array.from(photoMap.values());
   const uploadPhotos = sheetPhotos;
   const totalPhotos = sheetPhotos.length;
   const uploadPhotoCount = uploadPhotos.length;
