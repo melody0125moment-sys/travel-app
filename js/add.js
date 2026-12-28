@@ -813,12 +813,15 @@ form?.addEventListener('submit', async (e) => {
     return;
   }
 
+  const deletedUrlsArray = Array.from(deletedUrls || []).filter(Boolean);
+
   const submissionFingerprint = JSON.stringify({
     mode: isEdit ? `edit:${editScope}:${cityId}:${editCtx?.visitIndex ?? ''}` : `create:${cityId}`,
     visitStart,
     visitEnd,
     companionsText,
     summaryText,
+    deletedUrls: [...deletedUrlsArray].sort(),
     photoIds: uploadPhotos.map((p) => p.photo_id || p.url)
   });
 
@@ -856,6 +859,10 @@ form?.addEventListener('submit', async (e) => {
             edit_scope: isEdit ? editScope : 'create',
             visit_index: isEdit ? editCtx?.visitIndex ?? null : null,
             skip_delete: false,
+            deleted_photo_urls: deletedUrlsArray,
+            skip_delete: false,
+            skip_drive_trash: deletedUrlsArray.length === 0,
+            deleted_photo_urls: deletedUrlsArray,
             country: {
               country_code: countryCode,
               country_name: countryName || countryCode,

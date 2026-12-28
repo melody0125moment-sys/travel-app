@@ -391,6 +391,27 @@ function renderSpotsEditor(spots, photos) {
       li.appendChild(grid);
     }
 
+    const memoWrap = document.createElement('div');
+    memoWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+
+    const memoLabel = document.createElement('label');
+    memoLabel.className = 'spot-memo-label';
+    memoLabel.textContent = '訪問メモ';
+
+    const memoInput = document.createElement('textarea');
+    memoInput.className = 'spot-memo-input';
+    memoInput.rows = 3;
+    memoInput.value = spot.memo || '';
+    memoInput.placeholder = 'このスポットのメモ（任意）';
+    memoInput.style.minHeight = '78px';
+    memoInput.style.resize = 'vertical';
+    memoInput.addEventListener('input', () => {
+      spot.memo = memoInput.value;
+    });
+
+    memoWrap.append(memoLabel, memoInput);
+    li.appendChild(memoWrap);
+
     listEl.appendChild(li);
   });
 }

@@ -229,11 +229,15 @@ export function renderSpots({ state, getSpotTypeLabel, onFilesSelected, onRender
     memoLabel.className = 'spot-memo-label';
     memoLabel.textContent = '訪問メモ';
 
-    const memoInput = document.createElement('input');
-    memoInput.type = 'text';
+    const memoInput = document.createElement('textarea');
+    memoInput.rows = 2;
     memoInput.className = 'spot-memo-input';
     memoInput.value = s.memo || '';
+    memoInput.placeholder = 'このスポットのメモ（任意）';
     memoInput.setAttribute('aria-label', `${s.name}の訪問メモ`);
+    memoInput.style.minHeight = '76px';
+    memoInput.style.lineHeight = '1.5';
+    memoInput.style.resize = 'vertical';
     memoInput.oninput = () => {
       state.spots[idx].memo = memoInput.value;
     };
