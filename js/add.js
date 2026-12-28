@@ -860,8 +860,6 @@ form?.addEventListener('submit', async (e) => {
             edit_scope: isEdit ? editScope : 'create',
             visit_index: isEdit ? editCtx?.visitIndex ?? null : null,
             skip_delete: false,
-            deleted_photo_urls: deletedUrlsArray,
-            skip_delete: false,
             skip_drive_trash: deletedUrlsArray.length === 0,
             deleted_photo_urls: deletedUrlsArray,
             country: {

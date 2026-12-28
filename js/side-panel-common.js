@@ -306,20 +306,34 @@ export function ensureCityActionBar() {
     reloadBtn.id = 'btn-reload-panel';
     reloadBtn.className = 'btn-ghost';
     reloadBtn.textContent = '更新';
+    reloadBtn.dataset.refreshing = '0';
     reloadBtn.addEventListener('click', async () => {
-      const prevText = reloadBtn.textContent;
+      if (reloadBtn.dataset.refreshing === '1') return;
+      reloadBtn.dataset.refreshing = '1';
+      const prevText = '更新';
       reloadBtn.disabled = true;
       reloadBtn.textContent = '更新中...';
       try {
         const mod = await import('./travel-data.js');
         mod.clearTravelDataMemoryCache();
+        try {
+          sessionStorage.setItem('voyage_force_refresh', '1');
+        } catch (_) {}
         const fresh = await mod.loadTravelData('data.json', { forceRefresh: true });
         window.dispatchEvent(new CustomEvent('voyage:data-refreshed', { detail: fresh }));
+        reloadBtn.textContent = '更新済み';
+        window.setTimeout(() => {
+          if (reloadBtn.dataset.refreshing !== '1') reloadBtn.textContent = prevText;
+        }, 1200);
       } catch (err) {
         console.warn('[side-panel] 更新に失敗:', err);
+        reloadBtn.textContent = '再試行';
+        window.setTimeout(() => {
+          if (reloadBtn.dataset.refreshing !== '1') reloadBtn.textContent = prevText;
+        }, 2500);
       } finally {
         reloadBtn.disabled = false;
-        reloadBtn.textContent = prevText || '更新';
+        reloadBtn.dataset.refreshing = '0';
       }
     });
     bar.appendChild(reloadBtn);
