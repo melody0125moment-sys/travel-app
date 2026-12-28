@@ -431,7 +431,7 @@ function renderStandalonePhotosEditor(photos, spots) {
 
   previewEl.innerHTML = '';
   previewEl.style.cssText =
-    'display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;margin-top:10px;';
+    'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;';
 
   filtered.forEach((p, idxInGrid) => {
     const url = extractPhotoUrl(p);
@@ -439,11 +439,11 @@ function renderStandalonePhotosEditor(photos, spots) {
 
     const card = document.createElement('div');
     card.style.cssText =
-      'position:relative;border-radius:8px;overflow:hidden;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.45);';
+      'position:relative;width:88px;height:66px;border-radius:6px;overflow:hidden;border:1px solid rgba(148,163,184,0.25);background:rgba(15,23,42,0.45);';
 
     const img = document.createElement('img');
     img.alt = p?.caption || '';
-    img.style.cssText = 'width:100%;height:84px;object-fit:cover;display:block;';
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
     attachImageWithRetry(img, url, idxInGrid, () => {
       card.style.display = 'none';
     });
@@ -453,7 +453,7 @@ function renderStandalonePhotosEditor(photos, spots) {
     delBtn.textContent = '×';
     delBtn.title = 'この写真を削除';
     delBtn.style.cssText =
-      'position:absolute;top:4px;right:4px;width:22px;height:22px;border:none;border-radius:999px;background:rgba(15,23,42,0.85);color:#fff;font-size:12px;cursor:pointer;';
+      'position:absolute;top:2px;right:2px;width:20px;height:20px;border:none;border-radius:999px;background:rgba(15,23,42,0.85);color:#fff;font-size:12px;line-height:1;cursor:pointer;';
     delBtn.addEventListener('click', () => {
       if (idx >= 0) {
         const removed = photos.splice(idx, 1)[0];

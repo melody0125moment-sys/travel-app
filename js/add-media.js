@@ -255,6 +255,7 @@ export function renderPhotoPreviews({ state, onRender }) {
   if (!wrap) return;
   wrap.innerHTML = '';
   wrap.className = 'photo-preview-grid photo-preview-grid--compact';
+  wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;';
 
   const unlinked = state.photos
     .map((p, idx) => ({ p, idx }))
@@ -263,17 +264,22 @@ export function renderPhotoPreviews({ state, onRender }) {
   unlinked.forEach(({ p, idx }) => {
     const card = document.createElement('div');
     card.className = 'photo-preview-card photo-preview-card--compact';
+    card.style.cssText =
+      'position:relative;width:88px;height:66px;border-radius:6px;overflow:hidden;border:1px solid rgba(148,163,184,0.25);background:rgba(15,23,42,0.45);';
 
     const img = document.createElement('img');
     img.src = p.url;
     img.alt = p.caption;
     img.className = 'photo-preview-img photo-preview-img--compact';
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
 
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'photo-remove-btn photo-remove-btn--compact';
     del.setAttribute('aria-label', `${p.caption}を削除`);
     del.textContent = '×';
+    del.style.cssText =
+      'position:absolute;top:2px;right:2px;width:20px;height:20px;border:none;border-radius:999px;background:rgba(15,23,42,0.85);color:#fff;font-size:12px;line-height:1;cursor:pointer;';
     del.onclick = () => {
       state.photos.splice(idx, 1);
       onRender();
