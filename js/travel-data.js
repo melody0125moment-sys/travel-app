@@ -62,11 +62,39 @@ function writeSessionCache(data) {
   } catch (_) {}
 }
 
+const DEDUP_DIACRITICS_RE = new RegExp('[\\u0300-\\u036f]', 'g');
+
+function normalizeDedupLabel(raw) {
+  const s = String(raw || '')
+    .normalize('NFD')
+    .replace(DEDUP_DIACRITICS_RE, '')
+    .trim()
+    .toLowerCase();
+  if (!s) return '';
+
+  // 日本語・CJKの行政接尾辞をキー比較時のみ除去
+  if (/[\u3000-\u9fff]/.test(s)) {
+    return s
+      .replace(/(特別自治市|特別市|広域市|自治体|都道府県|特別区|自治区|道|都|府|県|市|区|郡)$/u, '')
+      .replace(/\s+/g, '');
+  }
+
+  // 英語の行政接頭辞・接尾辞をキー比較時のみ除去
+  return s
+    .replace(/^(city of|municipality of|province of|state of)\s+/i, '')
+    .replace(/\b(special autonomous city|special city|metropolitan city|municipality|province|prefecture|region|state|city)\b/gi, '')
+    .replace(/[.,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function getCityDedupKey(city) {
-  const name = (city.city_name_en || city.city_name || '').trim().toLowerCase();
-  const kind = (city.place_type || 'city').trim().toLowerCase();
-  const statePart = String(city.state || '').trim().toLowerCase();
-  return `${city.country_code || ''}__${kind}__${name}__${statePart}`;
+  const cc = String(city?.country_code || '').trim().toUpperCase();
+  const kind = normalizePlaceTypeValue(city?.place_type || 'city');
+  const rawName = city?.city_name_en || city?.city_name || '';
+  const name = normalizeDedupLabel(rawName) || String(rawName).trim().toLowerCase();
+  const statePart = normalizeDedupLabel(city?.state || '');
+  return `${cc}__${kind}__${name}__${statePart}`;
 }
 
 export function getUniqueCountryCities(travelData, countryCode) {
