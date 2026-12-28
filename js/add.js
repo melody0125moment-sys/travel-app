@@ -281,16 +281,29 @@ function normalizePhotos(list, fallbackSpotId = '', deletedUrls = null) {
 function mergePhotoLists(primaryList = [], secondaryList = [], fallbackSpotId = '', deletedUrls = null) {
   const normalizedPrimary = normalizePhotos(primaryList, fallbackSpotId, deletedUrls);
   const normalizedSecondary = normalizePhotos(secondaryList, fallbackSpotId, deletedUrls);
-  const map = new Map();
+  const merged = [];
+  const byPhotoId = new Map();
+  const byUrl = new Map();
 
-  [...normalizedPrimary, ...normalizedSecondary].forEach((p, i) => {
-    const key = p.photo_id ? `id:${p.photo_id}` : `idx_${i}_${p.spot_id || ''}`;
-    if (!map.has(key)) {
-      map.set(key, p);
+  // 訪問全体の写真リストとスポットごとの写真リストには同じ写真が
+  // 両方に入ることがあるため、photo_id と url のどちらかが一致したら
+  // 同じ写真として1件にまとめる（スポット紐づけ等の情報は補完する）。
+  [...normalizedPrimary, ...normalizedSecondary].forEach((p) => {
+    const existing =
+      (p.photo_id && byPhotoId.get(p.photo_id)) || (p.url && byUrl.get(p.url)) || null;
+    if (existing) {
+      if (!existing.spot_id && p.spot_id) existing.spot_id = p.spot_id;
+      if (!existing.caption && p.caption) existing.caption = p.caption;
+      if (!existing.taken_at && p.taken_at) existing.taken_at = p.taken_at;
+      return;
     }
+    const photo = { ...p };
+    merged.push(photo);
+    if (photo.photo_id) byPhotoId.set(photo.photo_id, photo);
+    if (photo.url) byUrl.set(photo.url, photo);
   });
 
-  return Array.from(map.values());
+  return merged;
 }
 
 function dedupeSpotsList(list) {
@@ -334,37 +347,33 @@ function countTotalPhotos(extraFilesCount = 0) {
   const isEdit = Boolean(editCtx && editCtx.mode === 'edit');
   const deletedUrls = editCtx?.deletedPhotoUrls || null;
 
-  const statePhotos = normalizePhotos(state.photos || [], '', deletedUrls);
-  const statePhotoIds = new Set(statePhotos.map((p) => p?.photo_id).filter(Boolean));
-
   const stateSpots = dedupeSpotsList(state.spots || []);
-  const stateSpotPhotoCount = stateSpots.reduce(
-    (sum, s) => sum + normalizePhotos(s.photos || [], s.spot_id || '', deletedUrls).length,
-    0
+  const stateSpotPhotos = stateSpots.flatMap((s) =>
+    normalizePhotos(s.photos || [], s.spot_id || '', deletedUrls)
   );
 
   if (!isEdit) {
-    return statePhotos.length + stateSpotPhotoCount + extraFilesCount;
+    return (
+      mergePhotoLists(state.photos || [], stateSpotPhotos, '', deletedUrls).length +
+      extraFilesCount
+    );
   }
 
-  const existingCity = normalizePhotos(editCtx.photos || [], '', deletedUrls).filter(
-    (p) => !p?.photo_id || !statePhotoIds.has(p.photo_id)
-  );
-
   const editSpots = dedupeSpotsList(editCtx.spots || []);
-  const stateSpotIds = new Set(stateSpots.map((s) => s?.spot_id).filter(Boolean));
-  const existingSpotPhotoCount = editSpots.reduce((sum, s) => {
-    if (s?.spot_id && stateSpotIds.has(s.spot_id)) return sum;
-    return sum + normalizePhotos(s.photos || [], s.spot_id || '', deletedUrls).length;
-  }, 0);
-
-  return (
-    existingCity.length +
-    existingSpotPhotoCount +
-    statePhotos.length +
-    stateSpotPhotoCount +
-    extraFilesCount
+  const editSpotPhotos = editSpots.flatMap((s) =>
+    normalizePhotos(s.photos || [], s.spot_id || '', deletedUrls)
   );
+
+  // 訪問全体・スポットごと・編集中リストに同じ写真が重なって入るため、
+  // photo_id / url で重複を除いてから数える。
+  const allPhotos = mergePhotoLists(
+    [...(editCtx.photos || []), ...editSpotPhotos],
+    [...(state.photos || []), ...stateSpotPhotos],
+    '',
+    deletedUrls
+  );
+
+  return allPhotos.length + extraFilesCount;
 }
 
 async function appendFilesWithLimit(files, spotId = '') {
@@ -788,7 +797,9 @@ form?.addEventListener('submit', async (e) => {
   const spotPhotos = mergedSpots.flatMap((s) =>
     normalizePhotos(s.photos, s.spot_id || '', deletedUrls)
   );
-  const sheetPhotos = [...mergedPhotos, ...spotPhotos]
+  // mergedPhotos にはスポット写真も含まれるため、単純に足すと
+  // スポット写真が二重に送信されてしまう。重複を除いてから送る。
+  const sheetPhotos = mergePhotoLists(mergedPhotos, spotPhotos, '', deletedUrls)
     .filter((p) => p?.url && !deletedUrls?.has(p.url))
     .map((p, i) => ({
       photo_id: p.photo_id || `p_${Date.now()}_${i}`,

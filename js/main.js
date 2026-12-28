@@ -353,9 +353,17 @@ function focusExternalPlace(place) {
   });
 }
 
-function isVisitedCountryMatch(place, visitedCountries) {
+function isVisitedCountryMatch(place, visitedCountries, visitedCities = []) {
   const code = String(place.country_code || '').toUpperCase();
   const normLabel = normalizePlaceName(place.label);
+  // countries に無くても、その国の都市を訪問していれば訪問済みとして扱う
+  if (
+    place.category === 'country' &&
+    code &&
+    visitedCities.some((city) => String(city.country_code || '').toUpperCase() === code)
+  ) {
+    return true;
+  }
   return visitedCountries.some((c) => {
     if (code && String(c.country_code || '').toUpperCase() === code && place.category === 'country') {
       return true;
@@ -752,7 +760,7 @@ function renderExternalResults(places, seq) {
   const deduped = [];
   const seenKeys = new Set();
   for (const place of filteredPlaces) {
-    if (isVisitedCountryMatch(place, visitedCountries)) continue;
+    if (isVisitedCountryMatch(place, visitedCountries, visitedCities)) continue;
     if (isVisitedCityOrIslandMatch(place, visitedCities)) continue;
     const stateKey = formatStateLabel(place.country_code, place.state).toLowerCase();
     const k = `${place.category}__${place.country_code}__${stateKey}__${normalizePlaceName(place.label)}`;
@@ -980,6 +988,17 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
   rebuildCountryIndex(travelData);
   updateVisitedCountryBadge(travelData);
   globe.renderPins(travelData.cities || [], travelData.countries || []);
+
+  // データ読み込み前に検索していた場合、訪問済みのはずの国・都市が
+  // 「未訪問」候補として残ってしまうため、検索中なら候補を描画し直す。
+  if (
+    searchInput &&
+    document.activeElement === searchInput &&
+    !isComposingSearch &&
+    searchInput.value.trim()
+  ) {
+    searchInput.dispatchEvent(new Event('input'));
+  }
 
   if (panelMode === 'external' && activeExternalCity) {
     const extKey = getCityDedupKey(activeExternalCity);
