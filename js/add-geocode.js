@@ -21,6 +21,18 @@ const normalizeDiacritics = (s) =>
     .replace(/Ō/g, 'O')
     .trim();
 
+const normalizeAdminSuffix = (s) => {
+  const base = normalizeDiacritics(s).toLowerCase().trim();
+  if (!base) return '';
+  if (hasCjk(base)) {
+    return base.replace(/(特別自治市|特別市|広域市|都道府県|特別区|自治区|道|都|府|県|市|区|郡)$/u, '');
+  }
+  return base
+    .replace(/\b(special city|metropolitan city|special autonomous city|city)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
 // よくある海外都市・観光地の別名（日本語入力で国内同名地名に負けるのを防ぐ）
 const OVERSEAS_CITY_ALIASES = {
   バンコク: ['Bangkok Thailand', 'Bangkok', 'กรุงเทพมหานคร'],
@@ -184,11 +196,11 @@ export function formatCandidateLabel(item, preferJa = true) {
 
 const getQueryMatchBoost = (item, query = '') => {
   const qRaw = String(query || '').trim();
-  const qNorm = normalizeDiacritics(qRaw).toLowerCase();
+  const qNorm = normalizeAdminSuffix(qRaw);
   if (!qNorm) return 0;
 
   const aliases = OVERSEAS_CITY_ALIASES[qRaw] || [];
-  const aliasNorms = aliases.map((a) => normalizeDiacritics(a).toLowerCase());
+  const aliasNorms = aliases.map((a) => normalizeAdminSuffix(a.split(' ')[0]));
 
   const addr = item?.address || {};
   const nd = item?.namedetails || {};
@@ -202,11 +214,11 @@ const getQueryMatchBoost = (item, query = '') => {
     addr.region,
     item?.display_name
   ]
-    .map((v) => normalizeDiacritics(v).toLowerCase())
+    .map((v) => normalizeAdminSuffix(v))
     .filter(Boolean);
 
   if (names.some((n) => n === qNorm)) return 65;
-  if (aliasNorms.some((a) => names.some((n) => n.startsWith(a.split(' ')[0])))) return 55;
+  if (aliasNorms.some((a) => names.some((n) => n.startsWith(a)))) return 55;
   if (names.some((n) => n.startsWith(qNorm))) return 38;
   if (names.some((n) => n.includes(qNorm))) return 18;
   return 0;
@@ -241,7 +253,6 @@ const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {
     if (cls === 'boundary' || cls === 'place') score += 20;
     if (tier === 'region' && (addr.state || addr.province || addr.region)) score += 15;
 
-    // 海外都市エイリアス検索時は、日本の同名・類似表記より海外本命を優先
     if (isAliasQuery && cc && cc !== 'JP') score += 45;
     if (isAliasQuery && cc === 'JP' && matchBoost < 50) score -= 45;
 
@@ -269,9 +280,9 @@ const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {
     const addr = item?.address || {};
     const cc = String(addr.country_code || '').toUpperCase();
     const label = formatCandidateLabel(item, preferJa);
-    const displayHead = normalizeDiacritics(
+    const displayHead = normalizeAdminSuffix(
       item?.namedetails?.['name:en'] || label || item?.name || ''
-    ).toLowerCase();
+    );
     const key = `${cc}|${tier}|${displayHead}`;
     if (seen.has(key)) continue;
     seen.add(key);
