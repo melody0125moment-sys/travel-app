@@ -453,11 +453,6 @@ body.globe-page {
   color: #ffffff;
 }
 
-.detail-panel.is-collapsed:not(.is-city-view) {
-  max-height: 120px;
-  overflow: hidden;
-}
-
 @media (max-width: 768px) {
   body.globe-page {
     height: 100dvh;
@@ -472,6 +467,11 @@ body.globe-page {
     width: 100%;
     position: relative;
     z-index: 50;
+  }
+
+  .globe-page .search-box input,
+  .search-box input {
+    font-size: 16px;
   }
 
   .globe-page #search-results {
@@ -554,15 +554,15 @@ body.globe-page {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    height: 40px;
+    width: 64px;
+    height: 42px;
     margin: 0;
     padding: 0;
     border-radius: 999px;
     border: 1px solid var(--border-light);
     background: rgba(255, 255, 255, 0.16);
     color: var(--text-white);
-    font-size: 16px;
+    font-size: 22px;
     line-height: 1;
     cursor: pointer;
   }
@@ -576,7 +576,7 @@ body.globe-page {
   }
 
   .globe-page .detail-panel.is-collapsed {
-    max-height: 120px;
+    max-height: 170px;
     overflow: hidden;
   }
 
@@ -601,10 +601,6 @@ body.globe-page {
     line-height: 1.2;
   }
 
-  .globe-page .detail-panel.is-collapsed.is-city-view {
-    max-height: 170px;
-  }
-
   .globe-page .visited-count-badge {
     left: 12px;
     bottom: calc(12px + env(safe-area-inset-bottom));
@@ -615,12 +611,5 @@ body.globe-page {
 
   .globe-page .visited-count-num {
     font-size: 15px;
-  }
-}
-
-@media (max-width: 768px) {
-  .globe-page .search-box input,
-  .search-box input {
-    font-size: 16px;
   }
 }
