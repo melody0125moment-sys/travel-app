@@ -271,13 +271,14 @@ function appendPhotoCards(grid, photos, fallbackAlt, thumbHeight) {
     card.style.cursor = 'pointer';
     card.style.overflow = 'hidden';
     card.style.borderRadius = '6px';
+    card.style.height = `${thumbHeight}px`;
 
     const img = document.createElement('img');
     img.alt = fallbackAlt || '';
     img.decoding = 'async';
     img.referrerPolicy = 'no-referrer';
     img.style.width = '100%';
-    img.style.height = `${thumbHeight}px`;
+    img.style.height = '100%';
     img.style.objectFit = 'cover';
     img.style.display = 'block';
     img.style.background = 'rgba(30, 41, 59, 0.7)';
