@@ -298,6 +298,34 @@ export function ensureCityActionBar() {
     document.getElementById('btn-city-detail-link')?.remove();
     applyCompactButtonStyle(document.getElementById('btn-back-to-country'));
   }
+
+  let reloadBtn = document.getElementById('btn-reload-panel');
+  if (!reloadBtn) {
+    reloadBtn = document.createElement('button');
+    reloadBtn.type = 'button';
+    reloadBtn.id = 'btn-reload-panel';
+    reloadBtn.className = 'btn-ghost';
+    reloadBtn.textContent = '更新';
+    reloadBtn.addEventListener('click', async () => {
+      const prevText = reloadBtn.textContent;
+      reloadBtn.disabled = true;
+      reloadBtn.textContent = '更新中...';
+      try {
+        const mod = await import('./travel-data.js');
+        mod.clearTravelDataMemoryCache();
+        const fresh = await mod.loadTravelData('data.json', { forceRefresh: true });
+        window.dispatchEvent(new CustomEvent('voyage:data-refreshed', { detail: fresh }));
+      } catch (err) {
+        console.warn('[side-panel] 更新に失敗:', err);
+      } finally {
+        reloadBtn.disabled = false;
+        reloadBtn.textContent = prevText || '更新';
+      }
+    });
+    bar.appendChild(reloadBtn);
+  }
+  applyCompactButtonStyle(reloadBtn);
+
   if (bar.parentElement !== parent || bar.nextElementSibling !== anchor) parent.insertBefore(bar, anchor);
   return bar;
 }

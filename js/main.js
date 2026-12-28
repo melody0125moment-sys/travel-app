@@ -1071,6 +1071,24 @@ window.addEventListener('voyage:force-refresh', () => {
   void refreshTravelDataFromSource(true);
 });
 
+window.addEventListener('voyage:data-refreshed', (event) => {
+  const freshData = event?.detail;
+  if (freshData && (Array.isArray(freshData.cities) || Array.isArray(freshData.countries))) {
+    applyTravelData(freshData, { isBackground: false });
+    return;
+  }
+  void refreshTravelDataFromSource(true);
+});
+
+let lastVisibilityRefreshAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  const now = Date.now();
+  if (now - lastVisibilityRefreshAt < 10000) return;
+  lastVisibilityRefreshAt = now;
+  void refreshTravelDataFromSource(true);
+});
+
 window.addEventListener('pageshow', (event) => {
   let flagged = false;
   try {

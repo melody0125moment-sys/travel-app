@@ -87,7 +87,11 @@ export function renderCountryPanel({
   if (badgeEl) badgeEl.textContent = country.region || 'WORLD';
   document.getElementById('country-name').textContent = country.country_name;
   if (subEnEl) { subEnEl.style.display = ''; subEnEl.textContent = country.country_name_en || ''; }
-  if (actionBar) actionBar.style.display = 'none';
+  if (actionBar) {
+    actionBar.style.display = 'flex';
+    const backBtn = document.getElementById('btn-back-to-country');
+    if (backBtn) backBtn.style.display = 'none';
+  }
 
   const countryVisitCount = countCountryVisits(travelData, country.country_code, STAY_GAP_DAYS);
   if (visitBadge) {

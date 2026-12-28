@@ -50,6 +50,7 @@ export function renderCityPanel({ travelData, country, city, buildCityDetailUrl,
     actionBar.style.display = 'flex';
     const backBtn = document.getElementById('btn-back-to-country');
     if (backBtn) {
+      backBtn.style.display = '';
       backBtn.textContent = `${countryLabel}を見る`;
       backBtn.onclick = () => onBackToCountry(travelData, city);
     }
