@@ -6,9 +6,21 @@ const SPOT_LABELS = {
   world_heritage: '世界遺産',
   landmark: '観光スポット',
   restaurant: 'レストラン',
+  street_food: '屋台',
   cafe: 'カフェ',
-  goods: 'ショッピング'
+  goods: 'ショッピング',
+  other: 'その他'
 };
+
+const SPOT_ORDER = [
+  'world_heritage',
+  'landmark',
+  'restaurant',
+  'street_food',
+  'cafe',
+  'goods',
+  'other'
+];
 
 const SOLO_WORDS = new Set(['ひとり', '一人', 'ひとり旅', '一人旅', 'ソロ']);
 const STATE_LABEL_COUNTRIES = new Set(['US', 'CA', 'AU', 'DE']);
@@ -223,10 +235,18 @@ function splitCompanions(raw) {
     .filter((s) => s && !SOLO_WORDS.has(s));
 }
 
+function normalizeSpotType(rawType) {
+  const t = String(rawType || '').trim();
+  if (!t) return 'other';
+  if (t === 'food_stall' || t === 'stall' || t === '屋台') return 'street_food';
+  if (t === 'その他') return 'other';
+  return t;
+}
+
 function groupSpotsByType(spots) {
   const map = new Map();
   (spots || []).forEach((s) => {
-    const type = s?.type || 'landmark';
+    const type = normalizeSpotType(s?.type);
     if (!map.has(type)) {
       map.set(type, {
         type,
@@ -236,7 +256,14 @@ function groupSpotsByType(spots) {
     }
     map.get(type).items.push(s);
   });
-  return Array.from(map.values());
+
+  return Array.from(map.values()).sort((a, b) => {
+    const ia = SPOT_ORDER.indexOf(a.type);
+    const ib = SPOT_ORDER.indexOf(b.type);
+    const ra = ia === -1 ? SPOT_ORDER.length : ia;
+    const rb = ib === -1 ? SPOT_ORDER.length : ib;
+    return ra - rb;
+  });
 }
 
 function extractDriveFileId(url) {

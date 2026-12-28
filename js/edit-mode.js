@@ -5,6 +5,7 @@ const SPOT_LABELS = {
   world_heritage: '世界遺産',
   landmark: '観光スポット',
   restaurant: 'レストラン',
+  street_food: '屋台',
   cafe: 'カフェ',
   goods: 'ショッピング',
   other: 'その他'
