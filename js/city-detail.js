@@ -867,9 +867,6 @@ function openRequestedVisitFromUrl() {
   if (!targetEl) return;
 
   targetEl.open = true;
-  requestAnimationFrame(() => {
-    targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
 }
 
 function syncEditLink(_city) {
