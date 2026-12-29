@@ -600,6 +600,38 @@ async function fetchNominatimQuery(q, signal) {
   return Array.isArray(rows) ? rows : [];
 }
 
+// 検索語が国名そのもの（韓国・イギリス等の通称含む）かを、
+// ブラウザ標準の国名表記で判定する。固定辞書は持たない
+let intlCountryNamesCache = null;
+function findCountryByIntlName(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return null;
+  if (!intlCountryNamesCache) {
+    intlCountryNamesCache = [];
+    try {
+      const ja = new Intl.DisplayNames(['ja'], { type: 'region' });
+      const en = new Intl.DisplayNames(['en'], { type: 'region' });
+      for (let a = 65; a < 91; a++) {
+        for (let b = 65; b < 91; b++) {
+          const code = String.fromCharCode(a, b);
+          try {
+            const jaName = ja.of(code);
+            const enName = en.of(code);
+            if (jaName && jaName !== code) {
+              intlCountryNamesCache.push({ code, jaName, enName });
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+  return (
+    intlCountryNamesCache.find(
+      (c) => c.jaName.toLowerCase() === q || String(c.enName || '').toLowerCase() === q
+    ) || null
+  );
+}
+
 async function fetchExternalPlaces(query, signal, onPartialResult) {
   const trimmed = query.trim();
   const key = trimmed.toLowerCase();
@@ -612,6 +644,14 @@ async function fetchExternalPlaces(query, signal, onPartialResult) {
   }
 
   const mapped = [];
+  const intlCountry = findCountryByIntlName(trimmed);
+  if (intlCountry) {
+    const rows = await fetchNominatimQuery(intlCountry.enName || trimmed, signal);
+    for (const r of rows) {
+      const converted = mapNominatimRow(r, trimmed);
+      if (converted && converted.category === 'country') mapped.unshift(converted);
+    }
+  }
 
   const url =
     `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(trimmed)}` +
@@ -635,6 +675,7 @@ async function fetchExternalPlaces(query, signal, onPartialResult) {
   const hasAdminSuffix = /(都|道|府|県|市|区|町|村|島)$/.test(trimmed);
   const isAsciiWord = /^[a-zA-Z\s-]+$/.test(trimmed);
   const shouldTryJpSuffixes =
+    !intlCountry &&
     !hasJpPrefAlready &&
     !isAsciiWord &&
     !hasAdminSuffix &&
