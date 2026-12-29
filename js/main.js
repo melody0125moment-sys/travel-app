@@ -154,8 +154,11 @@ const globe = createGlobe({
 // 初回ロード待ちでもパネルを即「日本」表示にし、地球儀アセットも即バックグラウンド取得
 panel.render(buildDataWithCountryFallback(travelData, 'JP'), buildFallbackCity('JP'), {
   highlightCity: false,
-  mode: 'country'
+  mode: 'country',
+  isLoading: true
 });
+const visitedCountEl = document.getElementById('sum-country-count');
+if (visitedCountEl) visitedCountEl.textContent = '…';
 globe.setActiveCountry?.('JP');
 earthAssetsStarted = true;
 void globe.loadEarthAssets?.(travelData);

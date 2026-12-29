@@ -528,7 +528,7 @@ export function createPanel({ onOpenLightbox, onSelectCity, cityPageBase = 'html
     return `${cityPageBase}?${params.toString()}`;
   };
 
-  function render(travelData, city, { highlightCity = false, mode } = {}) {
+  function render(travelData, city, { highlightCity = false, mode, isLoading = false } = {}) {
     if (!city) return;
     const country = (travelData.countries || []).find((c) => c.country_code === city.country_code) || {
       country_code: city.country_code, country_name: city.country_code, country_name_en: '', region: 'WORLD', memo: ''
@@ -545,7 +545,7 @@ export function createPanel({ onOpenLightbox, onSelectCity, cityPageBase = 'html
     }
 
     renderCountryPanel({
-      travelData, country, city, countryCities, highlightCity,
+      travelData, country, city, countryCities, highlightCity, isLoading,
       buildCityDetailUrl, buildAddCountryUrl, buildVisitDetailUrl,
       onSelectCity: (picked) => {
         if (typeof onSelectCity === 'function') onSelectCity(picked);

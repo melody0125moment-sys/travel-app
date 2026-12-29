@@ -70,6 +70,7 @@ export function renderCountryPanel({
   city,
   countryCities,
   highlightCity,
+  isLoading = false,
   buildCityDetailUrl,
   buildAddCountryUrl,
   buildVisitDetailUrl,
@@ -114,6 +115,7 @@ export function renderCountryPanel({
     buildVisitUrl: buildVisitDetailUrl,
     addUrl: buildAddCountryUrl ? buildAddCountryUrl(country) : '',
     addLabel: '+ 記録を追加',
+    emptyText: isLoading ? '読み込み中…' : '訪問履歴はまだ登録されていません。',
     placement: 'after-cities',
     visible: true
   });
