@@ -5,6 +5,7 @@ import { createPanel } from './side-panel-common.js';
 import { findJpPrefectureMatches } from './jp-prefectures.js';
 
 let travelData = { countries: [], cities: [] };
+let isTravelDataLoaded = false;
 let countryByCode = new Map();
 let activeCityKey = null;
 let activeExternalCity = null;
@@ -712,6 +713,9 @@ function getPlacePriorityScore(place, queryNorm) {
 
 function renderExternalResults(places, seq) {
   if (!searchResults || seq !== searchSeq) return;
+  // 訪問データが届く前に外部候補を出すと、訪問済みの国まで
+  // 一瞬「未訪問」として見えてしまうため、読み込み中は出さない。
+  if (!isTravelDataLoaded) return;
   searchResults.querySelectorAll('.search-external-item, .search-external-heading').forEach((el) => {
     el.remove();
   });
@@ -836,6 +840,17 @@ searchInput?.addEventListener('input', () => {
 
   if (!q) {
     searchResults?.classList.add('hidden');
+    return;
+  }
+
+  if (!isTravelDataLoaded) {
+    // データ到着後に applyTravelData が検索をやり直すので、
+    // それまでは候補を出さず読み込み中とだけ表示する。
+    if (searchResults) {
+      searchResults.innerHTML = '';
+      appendSearchGroupHeading('読み込み中…');
+      searchResults.classList.remove('hidden');
+    }
     return;
   }
 
@@ -985,6 +1000,9 @@ function applyTravelData(nextData, { isBackground = false } = {}) {
     countries: incomingCountries,
     cities: incomingCities
   };
+  if (incomingCountries.length > 0 || incomingCities.length > 0) {
+    isTravelDataLoaded = true;
+  }
   rebuildCountryIndex(travelData);
   updateVisitedCountryBadge(travelData);
   globe.renderPins(travelData.cities || [], travelData.countries || []);
@@ -1141,6 +1159,18 @@ async function init() {
   }
 
   applyTravelData(initialData, { isBackground: false });
+  // データが空でも検索自体は使えるよう、初期読み込み完了として扱う
+  if (!isTravelDataLoaded) {
+    isTravelDataLoaded = true;
+    if (
+      searchInput &&
+      document.activeElement === searchInput &&
+      !isComposingSearch &&
+      searchInput.value.trim()
+    ) {
+      searchInput.dispatchEvent(new Event('input'));
+    }
+  }
 
   if (queryCity) {
     globe.setActiveCountry?.(activeCountryCode);
