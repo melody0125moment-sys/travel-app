@@ -459,7 +459,7 @@ export function renderTimelineSection({
   wrap.appendChild(list);
 }
 
-export function createPanel({ onOpenLightbox, onSelectCity, cityPageBase = 'html/city.html' } = {}) {
+export function createPanel({ onOpenLightbox, onSelectCity, onBackToCountry, cityPageBase = 'html/city.html' } = {}) {
   const addPageBase = cityPageBase.includes('/html/')
     ? cityPageBase.replace(/city\.html(?:\?.*)?$/, 'add.html')
     : 'html/add.html';
@@ -539,7 +539,10 @@ export function createPanel({ onOpenLightbox, onSelectCity, cityPageBase = 'html
     if (viewMode === 'city') {
       renderCityPanel({
         travelData, country, city, buildCityDetailUrl, buildAddPlaceUrl, buildVisitDetailUrl,
-        onBackToCountry: (data, targetCity) => render(data, targetCity, { highlightCity: false, mode: 'country' })
+        onBackToCountry: (data, targetCity) =>
+          typeof onBackToCountry === 'function'
+            ? onBackToCountry(data, targetCity)
+            : render(data, targetCity, { highlightCity: false, mode: 'country' })
       });
       return;
     }
