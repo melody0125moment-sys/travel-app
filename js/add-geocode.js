@@ -266,6 +266,12 @@ const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {
     if (preferJa && hasJa) score += 20;
     if (cls === 'boundary' || cls === 'place') score += 20;
     if (tier === 'region' && (addr.state || addr.province || addr.region)) score += 15;
+    // 「長野」検索では長野市を長野県より先に、「長野県」検索では県を先に出す
+    if (/[都道府県]$/.test(qRaw)) {
+      if (tier === 'region') score += 20;
+    } else if (tier === 'city') {
+      score += 15;
+    }
 
     // 海外都市エイリアス検索時は、日本の同名・類似表記より海外本命を優先
     if (isAliasQuery && cc && cc !== 'JP') score += 45;
@@ -556,9 +562,12 @@ export async function applyCandidateToForm(form, item) {
     cc;
 
   const rawStateEn = enAddr.state || enAddr.province || enAddr.region || '';
-  const stateEn = normalizeDiacritics(sanitizeStateName(rawStateEn));
+  let stateEn = normalizeDiacritics(sanitizeStateName(rawStateEn));
   const rawStateJa = jaAddr.state || jaAddr.province || jaAddr.region || addr.state || '';
-  const stateJa = hasCjk(rawStateJa) ? sanitizeStateName(rawStateJa) : '';
+  let stateJa = hasCjk(rawStateJa) ? sanitizeStateName(rawStateJa) : '';
+  // 県・州そのものを選んだ場合、都市名と州が同じになるので州は空欄にする
+  if (stateJa && stateJa === nameJa) stateJa = '';
+  if (stateEn && stateEn.toLowerCase() === nameEn.toLowerCase()) stateEn = '';
 
   if (!hasCjk(nameJa)) {
     const revJaName = String(jaNd['name:ja'] || '').trim();
