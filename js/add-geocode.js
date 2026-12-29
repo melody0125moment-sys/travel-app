@@ -536,7 +536,7 @@ export async function applyCandidateToForm(form, item) {
     (/^[a-zA-Z0-9\s.'-]+$/.test(rawQuery) ? rawQuery : '') ||
     rawItemName ||
     nameJa;
-  const nameEn = normalizeDiacritics(rawNameEn);
+  let nameEn = normalizeDiacritics(rawNameEn);
   const latNum = Number(item.lat);
   const lngNum = Number(item.lon);
 
@@ -581,6 +581,20 @@ export async function applyCandidateToForm(form, item) {
       (hasCjk(revJaName) ? revJaName : '') ||
       (hasCjk(revJaPlace) ? String(revJaPlace).trim() : '') ||
       rawItemName;
+  }
+
+  // 日本の都市名は「東京」と同じ形に揃える（長野県・長野市 → 長野）。
+  // 県と市で別々の都市として登録されてごっちゃになるのを防ぐ
+  if (cc === 'JP') {
+    nameJa = nameJa.replace(/(都|府|県|市)$/, '');
+    nameEn = nameEn.replace(/\s+(Prefecture|City)$/i, '');
+    if (stateJa && stateJa.replace(/(都|府|県)$/, '') === nameJa) stateJa = '';
+    if (
+      stateEn &&
+      stateEn.replace(/\s+Prefecture$/i, '').toLowerCase() === nameEn.toLowerCase()
+    ) {
+      stateEn = '';
+    }
   }
 
   document.getElementById('country_name').value = countryJa;
