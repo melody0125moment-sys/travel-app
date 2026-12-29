@@ -818,8 +818,25 @@ function renderExternalResults(places, seq) {
   }
 
   const externalCountries = deduped.filter((p) => p.category === 'country').slice(0, 5);
+  // カタカナ検索（海外地名のつもり）で海外に同名の本命がある場合、
+  // 日本国内の同名カタカナ地名はノイズなので出さない。
+  // 漢字検索や、海外に本命が無い場合は今まで通り出す
+  const isKatakanaQuery = /^[\u30a0-\u30ffー・]+$/.test(queryNorm);
+  const hasForeignExactMatch = deduped.some(
+    (p) =>
+      String(p.country_code || '').toUpperCase() !== 'JP' &&
+      String(p.label || '').toLowerCase() === queryNorm
+  );
   const externalPlaces = deduped
     .filter((p) => p.category !== 'country')
+    .filter(
+      (p) =>
+        !(
+          isKatakanaQuery &&
+          hasForeignExactMatch &&
+          String(p.country_code || '').toUpperCase() === 'JP'
+        )
+    )
     .sort((a, b) => getPlacePriorityScore(b, queryNorm) - getPlacePriorityScore(a, queryNorm))
     .slice(0, 10);
 
