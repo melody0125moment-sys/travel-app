@@ -820,6 +820,26 @@ searchInput?.addEventListener('compositionstart', () => {
   isComposingSearch = true;
 });
 
+// 国名検索用テキスト。登録名（大韓民国）に加え、ブラウザ標準の国名表記
+// （Intl.DisplayNames: 韓国、イギリス等）でも引っかかるようにする。固定辞書は持たない
+const countrySearchTextCache = new Map();
+function countrySearchText(country) {
+  if (!country) return '';
+  const code = String(country.country_code || '').toUpperCase();
+  if (code && countrySearchTextCache.has(code)) return countrySearchTextCache.get(code);
+  const names = [country.country_name, country.country_name_en, code];
+  if (/^[A-Z]{2}$/.test(code)) {
+    for (const locale of ['ja', 'en']) {
+      try {
+        names.push(new Intl.DisplayNames([locale], { type: 'region' }).of(code));
+      } catch (_) {}
+    }
+  }
+  const text = names.filter(Boolean).join(' ').toLowerCase();
+  if (code) countrySearchTextCache.set(code, text);
+  return text;
+}
+
 searchInput?.addEventListener('compositionend', () => {
   isComposingSearch = false;
   searchInput.dispatchEvent(new Event('input'));
@@ -857,12 +877,9 @@ searchInput?.addEventListener('input', () => {
     return;
   }
 
-  const countryMatches = (travelData.countries || []).filter((country) => {
-    const ja = (country.country_name || '').toLowerCase();
-    const en = (country.country_name_en || '').toLowerCase();
-    const code = (country.country_code || '').toLowerCase();
-    return ja.includes(q) || en.includes(q) || code.includes(q);
-  });
+  const countryMatches = (travelData.countries || []).filter((country) =>
+    countrySearchText(country).includes(q)
+  );
 
   const cityMatches = (travelData.cities || []).filter((city) => {
     const country = countryByCode.get(String(city.country_code || '').toUpperCase());
@@ -870,8 +887,7 @@ searchInput?.addEventListener('input', () => {
       (city.city_name || '').toLowerCase().includes(q) ||
       (city.city_name_en || '').toLowerCase().includes(q) ||
       (city.state || '').toLowerCase().includes(q) ||
-      (country?.country_name || '').toLowerCase().includes(q) ||
-      (country?.country_name_en || '').toLowerCase().includes(q)
+      countrySearchText(country).includes(q)
     );
   });
 
