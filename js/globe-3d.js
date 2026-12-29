@@ -478,7 +478,10 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
   const updatePinVisibility = () => {
     const expand = camera.position.length() <= CITY_EXPAND_DISTANCE, focused = Boolean(activeCountryCode);
     countryPins.forEach((p) => {
-      const v = !expand && !focused;
+      // 国を選んだときも、他の国の青ピンは残す（選んだ国だけ都市単位の黄色ピン）
+      const v =
+        !expand &&
+        (!focused || String(p.countryCode || '').toUpperCase() !== activeCountryCode);
       p.dot.visible = p.ring.visible = p.hitMesh.visible = v;
     });
     cityPins.forEach((p) => {
