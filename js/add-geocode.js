@@ -90,6 +90,18 @@ const NOISE_TYPES = new Set([
 
 const REGION_LEVEL_TYPES = new Set(['state', 'province', 'region']);
 const CITY_LEVEL_TYPES = new Set(['city', 'town', 'village', 'municipality', 'island']);
+// 町名・地区レベルの細かい地名。住所に市名が入っていても都市候補にはしない
+const FINE_GRAIN_TYPES = new Set([
+  'quarter',
+  'neighbourhood',
+  'suburb',
+  'hamlet',
+  'city_district',
+  'borough',
+  'district',
+  'locality',
+  'residential'
+]);
 
 const sanitizeStateName = (val) => {
   const s = String(val || '').trim();
@@ -99,10 +111,16 @@ const sanitizeStateName = (val) => {
 };
 
 const getCandidateTier = (item) => {
-  const type = String(item?.type || item?.addresstype || '').toLowerCase();
+  const type = String(item?.type || '').toLowerCase();
+  const addrType = String(item?.addresstype || '').toLowerCase();
   const cls = String(item?.class || item?.category || '').toLowerCase();
   const addr = item?.address || {};
 
+  // Nominatimは type=administrative + addresstype=city/province/quarter の形で返すため
+  // 行政レベルは addresstype を優先して判定する
+  if (REGION_LEVEL_TYPES.has(addrType)) return 'region';
+  if (CITY_LEVEL_TYPES.has(addrType)) return 'city';
+  if (FINE_GRAIN_TYPES.has(addrType) || FINE_GRAIN_TYPES.has(type)) return 'other';
   if (REGION_LEVEL_TYPES.has(type)) return 'region';
   if (CITY_LEVEL_TYPES.has(type)) return 'city';
   if (cls === 'boundary' && (addr.state || addr.province || addr.region)) return 'region';
@@ -126,6 +144,8 @@ const isFineGrainNoise = (item) => {
   const tier = getCandidateTier(item);
 
   if (isFacilityCandidate(item)) return true;
+  const addrType = String(item?.addresstype || '').toLowerCase();
+  if (FINE_GRAIN_TYPES.has(addrType) || FINE_GRAIN_TYPES.has(type)) return true;
   if (tier === 'region' || tier === 'city') return false;
   if (NOISE_CLASSES.has(cls) || NOISE_TYPES.has(type)) return true;
 
@@ -172,9 +192,15 @@ export function formatCandidateLabel(item, preferJa = true) {
   const primary = preferJa ? nameJa || nameEn : nameEn || nameJa;
   const parts = [primary];
 
-  if (tier === 'city') {
-    const parent = preferJa ? stateJa || stateEn : stateEn || stateJa;
-    if (parent && parent !== primary) parts.push(parent);
+  if (tier === 'city' || tier === 'other') {
+    const cityJa = [addr.city, addr.town, addr.village].find((v) => hasCjk(v)) || '';
+    const cityEn = normalizeDiacritics(
+      [addr.city, addr.town, addr.village].find((v) => v && !hasCjk(v)) || ''
+    );
+    const parent = preferJa
+      ? stateJa || cityJa || stateEn || cityEn
+      : stateEn || cityEn || stateJa || cityJa;
+    if (parent && parent !== primary && !primary.startsWith(parent)) parts.push(parent);
   }
   const country = preferJa ? countryJa || countryEn : countryEn || countryJa;
   if (country && !parts.includes(country)) parts.push(country);
@@ -240,6 +266,12 @@ const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {
     if (preferJa && hasJa) score += 20;
     if (cls === 'boundary' || cls === 'place') score += 20;
     if (tier === 'region' && (addr.state || addr.province || addr.region)) score += 15;
+    // 「長野」検索では長野市を長野県より先に、「長野県」検索では県を先に出す
+    if (/[都道府県]$/.test(qRaw)) {
+      if (tier === 'region') score += 20;
+    } else if (tier === 'city') {
+      score += 15;
+    }
 
     // 海外都市エイリアス検索時は、日本の同名・類似表記より海外本命を優先
     if (isAliasQuery && cc && cc !== 'JP') score += 45;
@@ -272,7 +304,7 @@ const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {
     const displayHead = normalizeDiacritics(
       item?.namedetails?.['name:en'] || label || item?.name || ''
     ).toLowerCase();
-    const key = `${cc}|${tier}|${displayHead}`;
+    const key = `${cc}|${tier}|${displayHead}|${label}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
@@ -342,7 +374,7 @@ async function fetchNominatimSearch(query, lang, featureType = '') {
   const url =
     `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1` +
     `&accept-language=${lang}&limit=12${ftParam}&q=${encodeURIComponent(query)}`;
-  const r = await fetchWithTimeout(url, 5000);
+  const r = await fetchWithTimeout(url, 8000);
   if (!r.ok) return [];
   const list = await r.json();
   return Array.isArray(list) ? list : [];
@@ -365,14 +397,15 @@ async function fetchPhotonMapped(query) {
         const p = f.properties || {};
         const [lon, lat] = f.geometry?.coordinates || [];
         const osmVal = String(p.osm_value || '').toLowerCase();
+        const photonType = String(p.type || '').toLowerCase();
         const mappedType =
-          osmVal === 'state' || osmVal === 'province' || osmVal === 'region'
-            ? osmVal
-            : osmVal === 'island' || osmVal === 'city' || osmVal === 'town' || osmVal === 'village'
-              ? osmVal
-              : p.state
-                ? 'city'
-                : osmVal;
+          osmVal === 'administrative'
+            ? photonType === 'state' || photonType === 'county'
+              ? 'state'
+              : photonType === 'city' || photonType === 'town' || photonType === 'village'
+                ? photonType
+                : photonType || osmVal
+            : osmVal;
         const name = p.name || '';
         return {
           lat,
@@ -385,10 +418,12 @@ async function fetchPhotonMapped(query) {
             ...(hasCjk(name) ? { 'name:ja': name } : {}),
             'name:en': name
           },
+          addresstype: mappedType,
           address: {
             country: p.country || '',
             country_code: p.countrycode || '',
             state: p.state || '',
+            city: p.city || '',
             island: osmVal === 'island' ? name : ''
           }
         };
@@ -412,22 +447,34 @@ export async function searchPlaces(rawQuery) {
     queries.push(`${q.replace(/(諸島|列島)$/, '')}島`, q.replace(/(諸島|列島)$/, ''));
   }
   if (/島$/.test(q) && q.length > 1) queries.push(q.replace(/島$/, ''));
-  if (preferJa && !aliasQueries.length && /[都道府県]$/.test(q) && q.length >= 2) {
-    queries.push(`${q}県`, `${q}府`, `${q}都`);
+  if (preferJa && !aliasQueries.length && q.length >= 2) {
+    if (/[都道府県]$/.test(q)) {
+      // 「長野県」→「長野市」のように、県と市の両方を候補に出す
+      queries.push(`${q.slice(0, -1)}市`);
+    } else if (/^[\u4e00-\u9fff々]+$/.test(q)) {
+      // 「長野」だけだと他県の町名が大量にヒットして長野市・長野県が埋もれるため、
+      // 漢字の地名は市・県を付けた形でも検索する（固定辞書は持たない）
+      queries.push(`${q}市`, `${q}県`);
+    }
   }
 
   const collected = [];
 
-  for (const query of [...new Set(queries)].slice(0, 4)) {
-    const queryPreferJa = hasCjk(query);
-    try {
-      let list = await fetchNominatimSearch(query, queryPreferJa ? 'ja' : 'en', '');
-      if (!list.length && queryPreferJa) {
-        list = await fetchNominatimSearch(query, 'en', '');
+  const queryLists = await Promise.all(
+    [...new Set(queries)].slice(0, 4).map(async (query) => {
+      const queryPreferJa = hasCjk(query);
+      try {
+        let list = await fetchNominatimSearch(query, queryPreferJa ? 'ja' : 'en', '');
+        if (!list.length && queryPreferJa) {
+          list = await fetchNominatimSearch(query, 'en', '');
+        }
+        return list;
+      } catch (_) {
+        return [];
       }
-      if (list.length) collected.push(...list);
-    } catch (_) {}
-  }
+    })
+  );
+  for (const list of queryLists) collected.push(...list);
 
   const currentRanked = rankAndDedupeCandidates(collected, preferJa, q);
   const broadCount = currentRanked.filter((it) => {
@@ -437,14 +484,16 @@ export async function searchPlaces(rawQuery) {
 
   if (broadCount < 2) {
     try {
-      const fallbackQuery = aliasQueries[0] || (preferJa && /[都道府県]$/.test(q) ? `${q}県` : q);
+      const fallbackQuery = aliasQueries[0] || q;
       const stateList = await fetchNominatimSearch(fallbackQuery, preferJa ? 'ja' : 'en', '');
       if (stateList.length) collected.push(...stateList);
     } catch (_) {}
-    try {
-      const photonMapped = await fetchPhotonMapped(aliasQueries[0] || q);
-      if (photonMapped.length) collected.push(...photonMapped);
-    } catch (_) {}
+    // Photon側でも市・県を付けた形で探す（「長野」だけだと他県の町名しか返らない）
+    const photonQueries = aliasQueries.length ? [aliasQueries[0]] : [...new Set(queries)].slice(0, 3);
+    const photonLists = await Promise.all(
+      photonQueries.map((pq) => fetchPhotonMapped(pq).catch(() => []))
+    );
+    for (const list of photonLists) collected.push(...list);
   }
 
   if (collected.length < 3) {
@@ -487,7 +536,7 @@ export async function applyCandidateToForm(form, item) {
     (/^[a-zA-Z0-9\s.'-]+$/.test(rawQuery) ? rawQuery : '') ||
     rawItemName ||
     nameJa;
-  const nameEn = normalizeDiacritics(rawNameEn);
+  let nameEn = normalizeDiacritics(rawNameEn);
   const latNum = Number(item.lat);
   const lngNum = Number(item.lon);
 
@@ -513,9 +562,12 @@ export async function applyCandidateToForm(form, item) {
     cc;
 
   const rawStateEn = enAddr.state || enAddr.province || enAddr.region || '';
-  const stateEn = normalizeDiacritics(sanitizeStateName(rawStateEn));
+  let stateEn = normalizeDiacritics(sanitizeStateName(rawStateEn));
   const rawStateJa = jaAddr.state || jaAddr.province || jaAddr.region || addr.state || '';
-  const stateJa = hasCjk(rawStateJa) ? sanitizeStateName(rawStateJa) : '';
+  let stateJa = hasCjk(rawStateJa) ? sanitizeStateName(rawStateJa) : '';
+  // 県・州そのものを選んだ場合、都市名と州が同じになるので州は空欄にする
+  if (stateJa && stateJa === nameJa) stateJa = '';
+  if (stateEn && stateEn.toLowerCase() === nameEn.toLowerCase()) stateEn = '';
 
   if (!hasCjk(nameJa)) {
     const revJaName = String(jaNd['name:ja'] || '').trim();
@@ -529,6 +581,20 @@ export async function applyCandidateToForm(form, item) {
       (hasCjk(revJaName) ? revJaName : '') ||
       (hasCjk(revJaPlace) ? String(revJaPlace).trim() : '') ||
       rawItemName;
+  }
+
+  // 日本の都市名は「東京」と同じ形に揃える（長野県・長野市 → 長野）。
+  // 県と市で別々の都市として登録されてごっちゃになるのを防ぐ
+  if (cc === 'JP') {
+    nameJa = nameJa.replace(/(都|府|県|市)$/, '');
+    nameEn = nameEn.replace(/\s+(Prefecture|City)$/i, '');
+    if (stateJa && stateJa.replace(/(都|府|県)$/, '') === nameJa) stateJa = '';
+    if (
+      stateEn &&
+      stateEn.replace(/\s+Prefecture$/i, '').toLowerCase() === nameEn.toLowerCase()
+    ) {
+      stateEn = '';
+    }
   }
 
   document.getElementById('country_name').value = countryJa;

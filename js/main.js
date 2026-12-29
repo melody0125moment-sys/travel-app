@@ -154,8 +154,11 @@ const globe = createGlobe({
 // 初回ロード待ちでもパネルを即「日本」表示にし、地球儀アセットも即バックグラウンド取得
 panel.render(buildDataWithCountryFallback(travelData, 'JP'), buildFallbackCity('JP'), {
   highlightCity: false,
-  mode: 'country'
+  mode: 'country',
+  isLoading: true
 });
+const visitedCountEl = document.getElementById('sum-country-count');
+if (visitedCountEl) visitedCountEl.textContent = '…';
 globe.setActiveCountry?.('JP');
 earthAssetsStarted = true;
 void globe.loadEarthAssets?.(travelData);
@@ -597,6 +600,38 @@ async function fetchNominatimQuery(q, signal) {
   return Array.isArray(rows) ? rows : [];
 }
 
+// 検索語が国名そのもの（韓国・イギリス等の通称含む）かを、
+// ブラウザ標準の国名表記で判定する。固定辞書は持たない
+let intlCountryNamesCache = null;
+function findCountryByIntlName(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return null;
+  if (!intlCountryNamesCache) {
+    intlCountryNamesCache = [];
+    try {
+      const ja = new Intl.DisplayNames(['ja'], { type: 'region' });
+      const en = new Intl.DisplayNames(['en'], { type: 'region' });
+      for (let a = 65; a < 91; a++) {
+        for (let b = 65; b < 91; b++) {
+          const code = String.fromCharCode(a, b);
+          try {
+            const jaName = ja.of(code);
+            const enName = en.of(code);
+            if (jaName && jaName !== code) {
+              intlCountryNamesCache.push({ code, jaName, enName });
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+  return (
+    intlCountryNamesCache.find(
+      (c) => c.jaName.toLowerCase() === q || String(c.enName || '').toLowerCase() === q
+    ) || null
+  );
+}
+
 async function fetchExternalPlaces(query, signal, onPartialResult) {
   const trimmed = query.trim();
   const key = trimmed.toLowerCase();
@@ -609,6 +644,14 @@ async function fetchExternalPlaces(query, signal, onPartialResult) {
   }
 
   const mapped = [];
+  const intlCountry = findCountryByIntlName(trimmed);
+  if (intlCountry) {
+    const rows = await fetchNominatimQuery(intlCountry.enName || trimmed, signal);
+    for (const r of rows) {
+      const converted = mapNominatimRow(r, trimmed);
+      if (converted && converted.category === 'country') mapped.unshift(converted);
+    }
+  }
 
   const url =
     `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(trimmed)}` +
@@ -632,6 +675,7 @@ async function fetchExternalPlaces(query, signal, onPartialResult) {
   const hasAdminSuffix = /(都|道|府|県|市|区|町|村|島)$/.test(trimmed);
   const isAsciiWord = /^[a-zA-Z\s-]+$/.test(trimmed);
   const shouldTryJpSuffixes =
+    !intlCountry &&
     !hasJpPrefAlready &&
     !isAsciiWord &&
     !hasAdminSuffix &&
@@ -817,6 +861,26 @@ searchInput?.addEventListener('compositionstart', () => {
   isComposingSearch = true;
 });
 
+// 国名検索用テキスト。登録名（大韓民国）に加え、ブラウザ標準の国名表記
+// （Intl.DisplayNames: 韓国、イギリス等）でも引っかかるようにする。固定辞書は持たない
+const countrySearchTextCache = new Map();
+function countrySearchText(country) {
+  if (!country) return '';
+  const code = String(country.country_code || '').toUpperCase();
+  if (code && countrySearchTextCache.has(code)) return countrySearchTextCache.get(code);
+  const names = [country.country_name, country.country_name_en, code];
+  if (/^[A-Z]{2}$/.test(code)) {
+    for (const locale of ['ja', 'en']) {
+      try {
+        names.push(new Intl.DisplayNames([locale], { type: 'region' }).of(code));
+      } catch (_) {}
+    }
+  }
+  const text = names.filter(Boolean).join(' ').toLowerCase();
+  if (code) countrySearchTextCache.set(code, text);
+  return text;
+}
+
 searchInput?.addEventListener('compositionend', () => {
   isComposingSearch = false;
   searchInput.dispatchEvent(new Event('input'));
@@ -854,12 +918,9 @@ searchInput?.addEventListener('input', () => {
     return;
   }
 
-  const countryMatches = (travelData.countries || []).filter((country) => {
-    const ja = (country.country_name || '').toLowerCase();
-    const en = (country.country_name_en || '').toLowerCase();
-    const code = (country.country_code || '').toLowerCase();
-    return ja.includes(q) || en.includes(q) || code.includes(q);
-  });
+  const countryMatches = (travelData.countries || []).filter((country) =>
+    countrySearchText(country).includes(q)
+  );
 
   const cityMatches = (travelData.cities || []).filter((city) => {
     const country = countryByCode.get(String(city.country_code || '').toUpperCase());
@@ -867,8 +928,7 @@ searchInput?.addEventListener('input', () => {
       (city.city_name || '').toLowerCase().includes(q) ||
       (city.city_name_en || '').toLowerCase().includes(q) ||
       (city.state || '').toLowerCase().includes(q) ||
-      (country?.country_name || '').toLowerCase().includes(q) ||
-      (country?.country_name_en || '').toLowerCase().includes(q)
+      countrySearchText(country).includes(q)
     );
   });
 

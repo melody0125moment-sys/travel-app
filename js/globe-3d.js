@@ -246,7 +246,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
   globeGroup.add(labelGroup, overlayGroup, pinGroup, searchGroup);
 
   const countryLabels = [], cityPins = [], countryPins = [];
-  let cachedCities = [], cachedCountries = [], activeCountryCode = null, activeCityKey = null, cameraAnim = null;
+  let cachedCities = [], cachedCountries = [], activeCountryCode = null, activeCityKey = null, cameraAnim = null, countryFocus = true;
   let cachedGeo = null;
   let visitedHighlightEnabled = false;
   let searchRing = null, searchLabel = null;
@@ -478,7 +478,10 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
   const updatePinVisibility = () => {
     const expand = camera.position.length() <= CITY_EXPAND_DISTANCE, focused = Boolean(activeCountryCode);
     countryPins.forEach((p) => {
-      const v = !expand && !focused;
+      // 国を選んだときも、他の国の青ピンは残す（選んだ国だけ都市単位の黄色ピン）
+      const v =
+        !expand &&
+        (!focused || String(p.countryCode || '').toUpperCase() !== activeCountryCode);
       p.dot.visible = p.ring.visible = p.hitMesh.visible = v;
     });
     cityPins.forEach((p) => {
@@ -526,6 +529,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
 
   const focusCity = (city) => {
     if (!city) return;
+    countryFocus = false;
     setActiveCountry(city.country_code);
     activeCityKey = cityKey(city);
     const { width, height } = getViewportRect();
@@ -547,6 +551,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     const code = String(country?.country_code || '').toUpperCase();
     const list = cachedCities.filter((c) => String(c.country_code || '').toUpperCase() === code);
     if (!list.length) return;
+    countryFocus = true;
     setActiveCountry(code); activeCityKey = null;
     const metaMap = new Map(cachedCountries.filter((c) => c?.country_code).map((c) => [String(c.country_code).toUpperCase(), c]));
     const coord = resolveCountryCoord(code, list, metaMap);
@@ -683,7 +688,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     countryLabels.forEach((o) => { o.visible = o.getWorldPosition(tmpPos).normalize().dot(tmpDir) > 0.25 && dist < 220; });
     if (searchLabel) searchLabel.visible = searchLabel.getWorldPosition(tmpPos).normalize().dot(tmpDir) > 0.15;
     const pulse = 1 + Math.sin(now * 0.006) * 0.22;
-    cityPins.forEach((p) => { const sel = activeCityKey && p.cityKey === activeCityKey; p.ring.scale.setScalar(sel ? pulse : 1); p.ring.material.color.setHex(sel ? 0xfacc15 : 0xffffff); });
+    cityPins.forEach((p) => { const sel = (activeCityKey && p.cityKey === activeCityKey) || (countryFocus && activeCountryCode && String(p.countryCode || '').toUpperCase() === activeCountryCode); p.ring.scale.setScalar(sel ? pulse : 1); p.ring.material.color.setHex(sel ? 0xfacc15 : 0xffffff); });
     if (searchRing) searchRing.scale.setScalar(1 + Math.sin(now * 0.008) * 0.25);
     renderer.render(scene, camera); labelRenderer.render(scene, camera);
   };
