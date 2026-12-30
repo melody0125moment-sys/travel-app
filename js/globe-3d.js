@@ -617,7 +617,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
       if (hit.kind === 'country') {
         const code = hit.countryCode ? String(hit.countryCode).toUpperCase() : null;
         const countryObj = cachedCountries.find((c) => String(c.country_code || '').toUpperCase() === code) || { country_code: code };
-        focusCountry(countryObj, { zoomIn: true }); (onCountrySelect ? onCountrySelect(countryObj, hit.city) : onPinSelect?.(hit.city));
+        focusCountry(countryObj, { zoomIn: true }); (onCountrySelect ? onCountrySelect(countryObj, hit.city, { zoomIn: true }) : onPinSelect?.(hit.city));
       } else if (hit.city) {
         setActiveCountry(hit.city.country_code); activeCityKey = hit.kind === 'city' ? cityKey(hit.city) : null; onPinSelect?.(hit.city);
       }
