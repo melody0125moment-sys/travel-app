@@ -291,6 +291,21 @@ function normalizePlaceName(name) {
     .replace(/\s*(islands?|island|city|prefecture|諸島|島|市|県|都|府)\s*$/i, '');
 }
 
+// 候補を選んだら、遅れて返ってくる検索結果で候補が再表示されないよう
+// 進行中の検索（タイマー・通信）を止めてから閉じる
+function closeSearchResults() {
+  searchSeq += 1;
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  if (searchAbort) {
+    searchAbort.abort();
+    searchAbort = null;
+  }
+  searchResults?.classList.add('hidden');
+}
+
 function appendSearchGroupHeading(text, extraClass = '') {
   if (!searchResults) return;
   const li = document.createElement('li');
@@ -757,6 +772,7 @@ function getPlacePriorityScore(place, queryNorm) {
 
 function renderExternalResults(places, seq) {
   if (!searchResults || seq !== searchSeq) return;
+  if (!String(searchInput?.value || '').trim()) return;
   // 訪問データが届く前に外部候補を出すと、訪問済みの国まで
   // 一瞬「未訪問」として見えてしまうため、読み込み中は出さない。
   if (!isTravelDataLoaded) return;
@@ -851,7 +867,7 @@ function renderExternalResults(places, seq) {
       li.innerHTML = `<span>${displayLabel}</span><small>${place.subLabel}</small>`;
       li.onclick = () => {
         searchInput.value = '';
-        searchResults.classList.add('hidden');
+        closeSearchResults();
         focusExternalPlace({ ...place, label: displayLabel });
       };
       frag.appendChild(li);
@@ -969,7 +985,7 @@ searchInput?.addEventListener('input', () => {
       li.innerHTML = `<span>${country.country_name || country.country_name_en}</span><small>${subLabel}</small>`;
       li.onclick = () => {
         searchInput.value = '';
-        searchResults.classList.add('hidden');
+        closeSearchResults();
         selectCountry(country);
       };
       frag.appendChild(li);
@@ -992,7 +1008,7 @@ searchInput?.addEventListener('input', () => {
       li.innerHTML = `<span>${displayCityName}</span><small>${enLabel}</small>`;
       li.onclick = () => {
         searchInput.value = '';
-        searchResults.classList.add('hidden');
+        closeSearchResults();
         selectCity(city, true, true);
       };
       frag.appendChild(li);
