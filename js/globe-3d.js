@@ -558,8 +558,9 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     const { width, height } = getViewportRect();
     // 青ピンを押したときは、都市ピンに分かれるのに合わせてズームインする
     // （今の距離より近づける。近づきすぎないよう下限を置く）
+    const currentDist = camera.position.length();
     const finalDist = zoomIn
-      ? Math.max(210, Math.min(290, camera.position.length() * 0.72))
+      ? Math.min(currentDist * 0.9, Math.max(210, Math.min(290, currentDist * 0.72)))
       : height > width
         ? Math.max(distance, 420)
         : distance;
