@@ -113,7 +113,7 @@ const panel = createPanel({
 const globe = createGlobe({
   container: document.getElementById('globe-container'),
   onPinSelect: (city) => selectCity(city, true, true),
-  onCountrySelect: (country) => selectCountry(country),
+  onCountrySelect: (country, _city, opts) => selectCountry(country, opts),
   onResetClick: (prevCountryCode) => {
     visitedHighlightMode = false;
     const badge = document.getElementById('btn-visited-countries');
@@ -194,7 +194,7 @@ function selectCity(city, shouldFocus = true, highlightCity = true) {
   });
 }
 
-function selectCountry(country) {
+function selectCountry(country, opts) {
   const isUnvisited = Boolean(country?.isUnvisited);
   if (!isUnvisited) {
     globe.clearSearchPin?.();
@@ -223,7 +223,7 @@ function selectCountry(country) {
   panelMode = 'country';
 
   if (!isUnvisited && typeof globe.focusCountry === 'function') {
-    globe.focusCountry(country);
+    globe.focusCountry(country, opts);
   }
   activeCityKey = representativeCity.city_id ? getCityDedupKey(representativeCity) : null;
   panel.render(buildDataWithCountryFallback(travelData, code, country), representativeCity, {

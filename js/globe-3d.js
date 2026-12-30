@@ -547,7 +547,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     };
   };
 
-  const focusCountry = (country, { distance = 300 } = {}) => {
+  const focusCountry = (country, { distance = 300, zoomIn = false } = {}) => {
     const code = String(country?.country_code || '').toUpperCase();
     const list = cachedCities.filter((c) => String(c.country_code || '').toUpperCase() === code);
     if (!list.length) return;
@@ -556,7 +556,14 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
     const metaMap = new Map(cachedCountries.filter((c) => c?.country_code).map((c) => [String(c.country_code).toUpperCase(), c]));
     const coord = resolveCountryCoord(code, list, metaMap);
     const { width, height } = getViewportRect();
-    const finalDist = height > width ? Math.max(distance, 420) : distance;
+    // 青ピンを押したときは、都市ピンに分かれるのに合わせてズームインする
+    // （今の距離より近づける。近づきすぎないよう下限を置く）
+    const currentDist = camera.position.length();
+    const finalDist = zoomIn
+      ? Math.min(currentDist * 0.9, Math.max(210, Math.min(290, currentDist * 0.72)))
+      : height > width
+        ? Math.max(distance, 420)
+        : distance;
     cameraAnim = { startPos: camera.position.clone(), endPos: latLngToVec(coord.lat, coord.lng, 1).normalize().multiplyScalar(finalDist), progress: 0 };
   };
 
@@ -611,7 +618,7 @@ export function createGlobe({ container, onPinSelect, onCountrySelect, onResetCl
       if (hit.kind === 'country') {
         const code = hit.countryCode ? String(hit.countryCode).toUpperCase() : null;
         const countryObj = cachedCountries.find((c) => String(c.country_code || '').toUpperCase() === code) || { country_code: code };
-        focusCountry(countryObj); (onCountrySelect ? onCountrySelect(countryObj, hit.city) : onPinSelect?.(hit.city));
+        focusCountry(countryObj, { zoomIn: true }); (onCountrySelect ? onCountrySelect(countryObj, hit.city, { zoomIn: true }) : onPinSelect?.(hit.city));
       } else if (hit.city) {
         setActiveCountry(hit.city.country_code); activeCityKey = hit.kind === 'city' ? cityKey(hit.city) : null; onPinSelect?.(hit.city);
       }
