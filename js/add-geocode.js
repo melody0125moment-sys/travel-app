@@ -295,16 +295,36 @@ const rankAndDedupeCandidates = (list, preferJa = true, query = '') => {
 
   pool.sort((a, b) => b.score - a.score);
 
+  // 本命（完全一致）があるとき、「大阪」に対する「大阪狭山」のような
+  // 前方一致だけの別都市はノイズなので出さない（市・県の語尾違いは残す）
+  const hasExactMatch = pool.some((x) => x.matchBoost >= 65);
+  const visiblePool = hasExactMatch
+    ? pool.filter((x) => {
+        if (x.matchBoost >= 65) return true;
+        const nd = x.item?.namedetails || {};
+        const cores = [nd['name:ja'], nd['name:en'], x.item?.name]
+          .map((v) => normalizeDiacritics(v).toLowerCase().replace(/(city|prefecture|province|state|市|県|府|都)$/, ''))
+          .filter(Boolean);
+        const qCore = normalizeDiacritics(qRaw).toLowerCase().replace(/(city|prefecture|province|state|市|県|府|都)$/, '');
+        return !cores.some((c) => c.startsWith(qCore) && c.length - qCore.length >= 2);
+      })
+    : pool;
+
   const seen = new Set();
   const out = [];
-  for (const { item, tier, score } of pool) {
+  for (const { item, tier, score } of visiblePool) {
     const addr = item?.address || {};
     const cc = String(addr.country_code || '').toUpperCase();
     const label = formatCandidateLabel(item, preferJa);
+    // 日本語表記と英語表記の同じ場所（大阪市 / Osaka）を1件にまとめる。
+    // 英語名の語尾（City / Prefecture等）を外したものをキーにする
     const displayHead = normalizeDiacritics(
-      item?.namedetails?.['name:en'] || label || item?.name || ''
-    ).toLowerCase();
-    const key = `${cc}|${tier}|${displayHead}|${label}`;
+      item?.namedetails?.['name:en'] || label.split(',')[0] || item?.name || ''
+    )
+      .toLowerCase()
+      .replace(/\s*(city|prefecture|province|state)$/, '')
+      .trim();
+    const key = `${cc}|${tier}|${displayHead}`;
     if (seen.has(key)) continue;
     seen.add(key);
 

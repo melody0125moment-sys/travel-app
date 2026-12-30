@@ -646,10 +646,13 @@ function renderGeocodeCandidates(items) {
     return;
   }
 
-  const badgeText = { island: '島', spot: '名所', city: '都市' };
+  const badgeText = { island: '島', spot: '名所', city: '都市', region: '都道府県・州' };
 
   list.forEach((item) => {
-    const kind = classifyPlaceType(item);
+    const addrType = String(item.addresstype || item.type || '').toLowerCase();
+    const kind = ['province', 'state', 'region', 'county'].includes(addrType)
+      ? 'region'
+      : classifyPlaceType(item);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn-ghost';
