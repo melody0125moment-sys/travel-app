@@ -421,6 +421,7 @@ function renderMediaAll() {
     onRender: renderMediaAll
   });
   renderPhotoPreviewsUI({ state, onRender: renderMediaAll });
+  schedulePreupload();
 }
 
 function estimatePhotoBytes(photo) {
@@ -749,6 +750,295 @@ document.getElementById('photos')?.addEventListener('change', async (e) => {
   e.target.value = '';
 });
 
+// ---- 先行アップロード ----
+// 写真を選んだ時点から裏で少しずつ送り、保存ボタンでは残りだけ送る。
+// 途中で写真を消したら送り済み分も消し、保存せずに離れたら仮の記録ごと消す。
+const DRAFT_REGISTRY_KEY = 'voyage_draft_registry_v1';
+const preupload = {
+  uploadedIds: new Set(),
+  running: false,
+  chunkSeq: 0,
+  sessionId: createRequestId('pre'),
+  draftVisitId: '',
+  draftCityId: '',
+  draftCreated: false,
+  submittedOk: false
+};
+
+function readDraftRegistry() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(DRAFT_REGISTRY_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function writeDraftRegistry(list) {
+  try {
+    localStorage.setItem(DRAFT_REGISTRY_KEY, JSON.stringify(list));
+  } catch (_) {}
+}
+
+function sendGasBeacon(payloadObj) {
+  if (!GAS_API_URL) return;
+  try {
+    const blob = new Blob([JSON.stringify(payloadObj)], { type: 'text/plain' });
+    if (navigator.sendBeacon?.(GAS_API_URL, blob)) return;
+  } catch (_) {}
+  try {
+    void fetch(GAS_API_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      keepalive: true,
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify(payloadObj)
+    });
+  } catch (_) {}
+}
+
+// 前回保存せずに残った仮の記録を掃除する
+function cleanupStaleDrafts() {
+  const list = readDraftRegistry();
+  if (!list.length) return;
+  writeDraftRegistry([]);
+  list.forEach((d) => {
+    if (d?.visit_id) {
+      sendGasBeacon({
+        action: 'deleteVisit',
+        request_id: createRequestId('cleanup'),
+        visit_id: d.visit_id,
+        city_id: d.city_id || '',
+        skip_drive_trash: false
+      });
+    }
+  });
+}
+
+function collectCurrentPhotos() {
+  const editCtx = window.__VOYAGE_EDIT_CONTEXT__ || null;
+  const isEdit = Boolean(editCtx && editCtx.mode === 'edit');
+  const deletedUrls = editCtx?.deletedPhotoUrls || null;
+  const spots = isEdit ? dedupeSpotsList(editCtx.spots || []) : state.spots || [];
+  const spotPhotos = spots.flatMap((s) => normalizePhotos(s.photos, s.spot_id || '', deletedUrls));
+  const basePhotos = isEdit ? editCtx.photos || [] : state.photos || [];
+  return mergePhotoLists(basePhotos, spotPhotos, '', deletedUrls).filter((p) => p?.url);
+}
+
+function getPreuploadTarget() {
+  const editCtx = window.__VOYAGE_EDIT_CONTEXT__ || null;
+  if (editCtx && editCtx.mode === 'edit') {
+    const cityId = editCtx.city?.city_id || '';
+    const visitId = editCtx.visit?.visit_id || editCtx.visit?.id || '';
+    if (!cityId || !visitId) return null;
+    return { isEdit: true, cityId, visitId, spots: dedupeSpotsList(editCtx.spots || []) };
+  }
+  if (!form) return null;
+  const fd = new FormData(form);
+  const cityName = String(fd.get('city_name') || '').trim();
+  const cityNameEn = String(fd.get('city_name_en') || '').trim();
+  if (!cityName && !cityNameEn) return null;
+  const countryCode = String(fd.get('country_code') || 'PH').toUpperCase();
+  const cityId = `${countryCode}_${cityNameEn || cityName}`.toLowerCase().replace(/\s+/g, '_');
+  if (!preupload.draftVisitId) preupload.draftVisitId = `v_${Date.now()}`;
+  return {
+    isEdit: false,
+    cityId,
+    visitId: preupload.draftVisitId,
+    spots: state.spots || [],
+    fd,
+    countryCode,
+    cityName,
+    cityNameEn
+  };
+}
+
+async function ensureDraftRecord(target) {
+  if (target.isEdit || preupload.draftCreated) return;
+  const fd = target.fd;
+  const cityEntry = {
+    city_id: target.cityId,
+    country_code: target.countryCode,
+    place_type: resolvePlaceType(form, fd, target.cityName, target.cityNameEn),
+    state: String(fd.get('state') || form.dataset.state || '').trim(),
+    state_en: String(fd.get('state_en') || form.dataset.stateEn || '').trim(),
+    city_name: target.cityName,
+    city_name_en: target.cityNameEn || target.cityName,
+    lat: Number(fd.get('lat')),
+    lng: Number(fd.get('lng'))
+  };
+  await postToGas(
+    {
+      action: 'createRecord',
+      request_id: `${preupload.sessionId}_draft`,
+      is_edit: false,
+      edit_scope: 'create',
+      skip_delete: true,
+      country: {
+        country_code: target.countryCode,
+        country_name: String(fd.get('country_name') || '').trim() || target.countryCode,
+        country_name_en: String(fd.get('country_name_en') || '').trim(),
+        region: fd.get('region') || REGION_BY_COUNTRY[target.countryCode] || 'WORLD',
+        memo: '',
+        lat: '',
+        lng: ''
+      },
+      city: cityEntry,
+      visit: {
+        visit_id: target.visitId,
+        visit_start: String(fd.get('visit_start') || ''),
+        visit_end: String(fd.get('visit_end') || ''),
+        companions: '',
+        highlights: '',
+        summary: ''
+      },
+      spots: target.spots,
+      photos: []
+    },
+    { timeoutMs: 30000 }
+  );
+  preupload.draftCreated = true;
+  preupload.draftCityId = target.cityId;
+  const registry = readDraftRegistry().filter((d) => d.visit_id !== target.visitId);
+  registry.push({ visit_id: target.visitId, city_id: target.cityId, ts: Date.now() });
+  writeDraftRegistry(registry);
+}
+
+async function deletePreuploadedPhotos(photoIds) {
+  if (!photoIds.length) return;
+  await postToGas(
+    {
+      action: 'deletePhotosByIds',
+      request_id: createRequestId('delpre'),
+      photo_ids: photoIds,
+      skip_drive_trash: false
+    },
+    { timeoutMs: 30000 }
+  );
+}
+
+async function runPreupload() {
+  if (preupload.running || isSubmitting || !GAS_API_URL) return;
+  preupload.running = true;
+  try {
+    for (;;) {
+      if (isSubmitting) return;
+      const target = getPreuploadTarget();
+      if (!target) return;
+
+      // 新規で都市が変わったら、古い仮の記録を消して送り直す
+      if (!target.isEdit && preupload.draftCreated && preupload.draftCityId !== target.cityId) {
+        const oldVisitId = preupload.draftVisitId;
+        const oldCityId = preupload.draftCityId;
+        preupload.draftCreated = false;
+        preupload.draftCityId = '';
+        preupload.draftVisitId = `v_${Date.now()}`;
+        preupload.uploadedIds.clear();
+        writeDraftRegistry(readDraftRegistry().filter((d) => d.visit_id !== oldVisitId));
+        sendGasBeacon({
+          action: 'deleteVisit',
+          request_id: createRequestId('cleanup'),
+          visit_id: oldVisitId,
+          city_id: oldCityId,
+          skip_drive_trash: false
+        });
+        continue;
+      }
+
+      const current = collectCurrentPhotos();
+      const currentIds = new Set(current.map((p) => p.photo_id));
+      // 途中で消された写真は、送り済み分も消す
+      const removedUploaded = [...preupload.uploadedIds].filter((id) => !currentIds.has(id));
+      if (removedUploaded.length) {
+        removedUploaded.forEach((id) => preupload.uploadedIds.delete(id));
+        await deletePreuploadedPhotos(removedUploaded);
+        continue;
+      }
+
+      const pending = current.filter(
+        (p) => String(p.url).startsWith('data:') && !preupload.uploadedIds.has(p.photo_id)
+      );
+      if (!pending.length) return;
+
+      await ensureDraftRecord(target);
+      const chunks = chunkPhotosAdaptive(pending, getPhotoChunkSize(), PHOTO_CHUNK_MAX_BYTES);
+      const chunk = chunks[0];
+      preupload.chunkSeq += 1;
+      await postToGas(
+        {
+          action: 'appendPhotos',
+          request_id: preupload.sessionId,
+          chunk_index: preupload.chunkSeq,
+          skip_delete: true,
+          city_id: target.cityId,
+          visit_id: target.visitId,
+          spots: target.spots,
+          photos: chunk.map((p) => ({
+            photo_id: p.photo_id,
+            spot_id: p.spot_id || '',
+            url: p.url,
+            caption: p.caption || '',
+            taken_at: p.taken_at || ''
+          }))
+        },
+        { timeoutMs: 45000 }
+      );
+      chunk.forEach((p) => preupload.uploadedIds.add(p.photo_id));
+    }
+  } catch (err) {
+    // 先行送信の失敗は保存時に送り直すので、ここでは止めるだけ
+    console.warn('先行アップロードを一時停止:', err);
+  } finally {
+    preupload.running = false;
+  }
+}
+
+function schedulePreupload() {
+  window.setTimeout(() => void runPreupload(), 300);
+}
+
+window.addEventListener('pagehide', () => {
+  if (preupload.submittedOk) return;
+  const editCtx = window.__VOYAGE_EDIT_CONTEXT__ || null;
+  if (editCtx && editCtx.mode === 'edit') {
+    // 編集を保存せずに離れたら、先行送信した写真を消す
+    if (preupload.uploadedIds.size) {
+      sendGasBeacon({
+        action: 'deletePhotosByIds',
+        request_id: createRequestId('delpre'),
+        photo_ids: [...preupload.uploadedIds],
+        skip_drive_trash: false
+      });
+    }
+    return;
+  }
+  if (preupload.draftCreated && preupload.draftVisitId) {
+    sendGasBeacon({
+      action: 'deleteVisit',
+      request_id: createRequestId('cleanup'),
+      visit_id: preupload.draftVisitId,
+      city_id: preupload.draftCityId,
+      skip_drive_trash: false
+    });
+    writeDraftRegistry(readDraftRegistry().filter((d) => d.visit_id !== preupload.draftVisitId));
+  }
+});
+
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted) return;
+  // 戻ってきた画面では仮の記録は消えているので、送り直しから始める
+  preupload.uploadedIds.clear();
+  preupload.draftCreated = false;
+  preupload.draftCityId = '';
+  preupload.draftVisitId = '';
+  preupload.sessionId = createRequestId('pre');
+  schedulePreupload();
+});
+
+cleanupStaleDrafts();
+window.setInterval(schedulePreupload, 3000);
+form?.addEventListener('input', schedulePreupload);
+
 form?.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (form) form.dataset.handledByAppSubmit = '1';
@@ -838,7 +1128,9 @@ form?.addEventListener('submit', async (e) => {
       taken_at: p.taken_at || visitStart || ''
     }));
 
-  const uploadPhotos = sheetPhotos;
+  const uploadPhotos = sheetPhotos.filter(
+    (p) => String(p.url).startsWith('data:') && !preupload.uploadedIds.has(p.photo_id)
+  );
   const totalPhotos = sheetPhotos.length;
   const uploadPhotoCount = uploadPhotos.length;
 
@@ -867,6 +1159,7 @@ form?.addEventListener('submit', async (e) => {
     photoIds: uploadPhotos.map((p) => p.photo_id || p.url)
   });
 
+  if (!isEdit && preupload.draftVisitId) activeSubmitVisitId = preupload.draftVisitId;
   const guard = getOrCreateSubmissionState(submissionFingerprint, isEdit, editCtx);
   const { requestId, visitId } = guard;
   let baseSent = guard.baseSent;
@@ -980,6 +1273,8 @@ form?.addEventListener('submit', async (e) => {
       }
 
       clearSubmissionGuard(submissionFingerprint);
+      preupload.submittedOk = true;
+      writeDraftRegistry(readDraftRegistry().filter((d) => d.visit_id !== visitId));
       markSheetRefresh(cityId, key);
     } catch (err) {
       console.warn('GAS送信スキップ/失敗:', err);
