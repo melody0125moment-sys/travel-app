@@ -241,12 +241,12 @@ function renderSpotsEditor(spots, photos) {
 
     const title = document.createElement('strong');
     title.textContent = spot.name || '';
-    title.style.cssText = 'flex:1;min-width:0;overflow-wrap:anywhere;';
+    title.style.cssText = 'min-width:0;overflow-wrap:anywhere;';
 
     const editSpotBtn = document.createElement('button');
     editSpotBtn.type = 'button';
     editSpotBtn.className = 'btn-ghost';
-    editSpotBtn.textContent = isEditingThisSpot ? '閉じる' : '編集';
+    editSpotBtn.textContent = isEditingThisSpot ? '閉じる' : '変更';
     editSpotBtn.style.cssText = 'padding:3px 9px;font-size:11px;white-space:nowrap;';
 
     const addPhotoBtn = document.createElement('button');
@@ -309,9 +309,9 @@ function renderSpotsEditor(spots, photos) {
       renderStandalonePhotosEditor(photos, spots);
     });
 
-    titleRow.append(badge, title);
-    buttonRow.append(editSpotBtn, delSpotBtn, addPhotoBtn);
-    head.append(titleRow, buttonRow, fileInput);
+    titleRow.append(badge, title, editSpotBtn);
+    buttonRow.append(addPhotoBtn, delSpotBtn);
+    head.append(buttonRow, titleRow, fileInput);
     li.appendChild(head);
 
     if (isEditingThisSpot) {
