@@ -9,6 +9,7 @@ const SPOT_LABELS = {
   street_food: '屋台',
   cafe: 'カフェ',
   goods: 'ショッピング',
+  hotel: '宿泊施設',
   other: 'その他'
 };
 
@@ -19,6 +20,7 @@ const SPOT_ORDER = [
   'street_food',
   'cafe',
   'goods',
+  'hotel',
   'other'
 ];
 
@@ -240,6 +242,7 @@ function normalizeSpotType(rawType) {
   if (!t) return 'other';
   if (t === 'food_stall' || t === 'stall' || t === '屋台') return 'street_food';
   if (t === 'その他') return 'other';
+  if (t === '宿泊施設') return 'hotel';
   return t;
 }
 

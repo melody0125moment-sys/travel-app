@@ -8,6 +8,7 @@ const SPOT_LABELS = {
   street_food: '屋台',
   cafe: 'カフェ',
   goods: 'ショッピング',
+  hotel: '宿泊施設',
   other: 'その他'
 };
 
@@ -225,7 +226,13 @@ function renderSpotsEditor(spots, photos) {
       'display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;border:1px solid rgba(148,163,184,0.25);background:rgba(15,23,42,0.45);';
 
     const head = document.createElement('div');
-    head.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
+    head.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+
+    const titleRow = document.createElement('div');
+    titleRow.style.cssText = 'display:flex;align-items:center;gap:8px;';
+
+    const buttonRow = document.createElement('div');
+    buttonRow.style.cssText = 'display:flex;align-items:center;gap:8px;justify-content:flex-end;flex-wrap:nowrap;';
 
     const badge = document.createElement('span');
     badge.textContent = SPOT_LABELS[spot.type] || spot.type;
@@ -234,18 +241,19 @@ function renderSpotsEditor(spots, photos) {
 
     const title = document.createElement('strong');
     title.textContent = spot.name || '';
+    title.style.cssText = 'min-width:0;overflow-wrap:anywhere;';
 
     const editSpotBtn = document.createElement('button');
     editSpotBtn.type = 'button';
     editSpotBtn.className = 'btn-ghost';
-    editSpotBtn.textContent = isEditingThisSpot ? '閉じる' : '編集';
-    editSpotBtn.style.cssText = 'padding:3px 9px;font-size:11px;';
+    editSpotBtn.textContent = isEditingThisSpot ? '閉じる' : '変更';
+    editSpotBtn.style.cssText = 'padding:3px 9px;font-size:11px;white-space:nowrap;';
 
     const addPhotoBtn = document.createElement('button');
     addPhotoBtn.type = 'button';
     addPhotoBtn.className = 'btn-ghost';
     addPhotoBtn.textContent = '+ 写真追加';
-    addPhotoBtn.style.cssText = 'margin-left:auto;padding:3px 9px;font-size:11px;';
+    addPhotoBtn.style.cssText = 'padding:3px 9px;font-size:11px;white-space:nowrap;';
 
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
@@ -271,7 +279,7 @@ function renderSpotsEditor(spots, photos) {
     delSpotBtn.type = 'button';
     delSpotBtn.className = 'btn-ghost';
     delSpotBtn.textContent = '削除';
-    delSpotBtn.style.cssText = 'padding:3px 9px;font-size:11px;';
+    delSpotBtn.style.cssText = 'padding:3px 9px;font-size:11px;white-space:nowrap;';
     delSpotBtn.addEventListener('click', () => {
       const spotLabel = spot.name || SPOT_LABELS[spot.type] || 'スポット';
       openDeleteConfirmModal({
@@ -301,7 +309,9 @@ function renderSpotsEditor(spots, photos) {
       renderStandalonePhotosEditor(photos, spots);
     });
 
-    head.append(badge, title, editSpotBtn, addPhotoBtn, delSpotBtn, fileInput);
+    titleRow.append(badge, title, editSpotBtn);
+    buttonRow.append(addPhotoBtn, delSpotBtn);
+    head.append(buttonRow, titleRow, fileInput);
     li.appendChild(head);
 
     if (isEditingThisSpot) {
