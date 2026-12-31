@@ -277,7 +277,7 @@ function renderSpotsEditor(spots, photos) {
 
     const delSpotBtn = document.createElement('button');
     delSpotBtn.type = 'button';
-    delSpotBtn.className = 'btn-ghost';
+    delSpotBtn.className = 'btn-mini is-danger';
     delSpotBtn.textContent = '削除';
     delSpotBtn.style.cssText = 'padding:3px 9px;font-size:11px;white-space:nowrap;';
     delSpotBtn.addEventListener('click', () => {
