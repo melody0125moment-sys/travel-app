@@ -366,6 +366,9 @@ function appendPhotoCards(grid, photos, fallbackAlt, thumbHeight) {
   });
 }
 
+// 反映待ちの再描画で「もっと見る」が閉じてしまわないよう、開いた状態を覚えておく
+const expandedPhotoGridKeys = new Set();
+
 function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth = 72) {
   const uniquePhotos = dedupePhotoList(photos);
   const wrapper = document.createElement('div');
@@ -396,11 +399,12 @@ function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth 
     toggleBtn.style.fontSize = '12px';
     toggleBtn.textContent = `もっと見る（+${remainingPhotos.length}枚）`;
 
+    const gridKey = `${fallbackAlt}__${uniquePhotos[0]?.photo_id || uniquePhotos[0]?.url || ''}`;
     let expanded = false;
     let extraCards = [];
 
-    toggleBtn.addEventListener('click', () => {
-      if (!expanded) {
+    const setExpanded = (next) => {
+      if (next) {
         if (!extraCards.length) {
           const beforeCount = grid.children.length;
           appendPhotoCards(grid, remainingPhotos, fallbackAlt, thumbHeight);
@@ -411,6 +415,7 @@ function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth 
           });
         }
         expanded = true;
+        expandedPhotoGridKeys.add(gridKey);
         wrapper.dataset.photoExpanded = '1';
         toggleBtn.textContent = '閉じる';
       } else {
@@ -418,10 +423,15 @@ function createCompactPhotoGrid(photos, fallbackAlt, thumbHeight = 52, minWidth 
           el.style.display = 'none';
         });
         expanded = false;
+        expandedPhotoGridKeys.delete(gridKey);
         wrapper.dataset.photoExpanded = '0';
         toggleBtn.textContent = `もっと見る（+${remainingPhotos.length}枚）`;
       }
-    });
+    };
+
+    toggleBtn.addEventListener('click', () => setExpanded(!expanded));
+
+    if (expandedPhotoGridKeys.has(gridKey)) setExpanded(true);
 
     wrapper.appendChild(toggleBtn);
   }
