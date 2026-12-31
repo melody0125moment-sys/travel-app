@@ -31,6 +31,12 @@ const SPOT_TYPE_LABELS = {
 };
 
 const PHOTO_CHUNK_SIZE = 10;
+const PHOTO_CHUNK_SIZE_MOBILE = 5;
+const getPhotoChunkSize = () =>
+  typeof window !== 'undefined' &&
+  (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 768)
+    ? PHOTO_CHUNK_SIZE_MOBILE
+    : PHOTO_CHUNK_SIZE;
 const PHOTO_CHUNK_MAX_BYTES = 8 * 1024 * 1024;
 const TOTAL_PHOTO_LIMIT = 200;
 const REQUEST_ID_STORAGE_KEY = 'voyage_submit_request_guard_v2';
@@ -477,9 +483,28 @@ async function postToGasOnce(payloadObj, timeoutMs = 45000) {
   }
 }
 
-async function postToGas(payloadObj, { timeoutMs = 45000, onRetry = null } = {}) {
+function waitForVisible(onPause = null) {
+  if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+    return Promise.resolve();
+  }
+  onPause?.();
+  return new Promise((resolve) => {
+    const onChange = () => {
+      if (document.visibilityState !== 'hidden') {
+        document.removeEventListener('visibilitychange', onChange);
+        resolve();
+      }
+    };
+    document.addEventListener('visibilitychange', onChange);
+  });
+}
+
+async function postToGas(payloadObj, { timeoutMs = 45000, onRetry = null, onPause = null } = {}) {
   let lastErr = null;
   for (let attempt = 1; attempt <= MAX_RETRY_PER_REQUEST; attempt += 1) {
+    // 画面が裏に回っている間は送らず、戻ってきたら再開する。
+    // 送り直しになっても、GAS側の重複チェックで二重登録は防がれる
+    await waitForVisible(onPause);
     try {
       await postToGasOnce(payloadObj, timeoutMs);
       return;
@@ -838,6 +863,7 @@ form?.addEventListener('submit', async (e) => {
     companionsText,
     summaryText,
     deletedUrls: [...deletedUrlsArray].sort(),
+    chunkSize: getPhotoChunkSize(),
     photoIds: uploadPhotos.map((p) => p.photo_id || p.url)
   });
 
@@ -847,7 +873,7 @@ form?.addEventListener('submit', async (e) => {
   const completedSet = new Set(guard.completedChunks);
 
   if (GAS_API_URL) {
-    const chunks = chunkPhotosAdaptive(uploadPhotos, PHOTO_CHUNK_SIZE, PHOTO_CHUNK_MAX_BYTES);
+    const chunks = chunkPhotosAdaptive(uploadPhotos, getPhotoChunkSize(), PHOTO_CHUNK_MAX_BYTES);
     const baseAction = isEdit
       ? editScope === 'visit'
         ? 'updateVisit'

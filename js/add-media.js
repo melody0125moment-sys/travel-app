@@ -70,6 +70,8 @@ export async function readImageFile(file, spotId = '') {
   const compressedBytes = estimateDataUrlBytes(dataUrl);
 
   return {
+    // 写真を選んだ時点でIDを固定する。再送や再開で同じ写真が二重登録されないため
+    photo_id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
     url: dataUrl,
     caption,
     spot_id: spotId,
