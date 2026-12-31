@@ -1173,17 +1173,18 @@ form?.addEventListener('submit', async (e) => {
         : 'updateCity'
       : 'createRecord';
 
-    let sentPhotos = chunks.reduce(
-      (sum, chunk, idx) => (completedSet.has(idx) ? sum + chunk.length : sum),
-      0
-    );
+    // 先行送信済みの分も含めた全体の枚数で表示する
+    let sentPhotos =
+      totalPhotos -
+      uploadPhotoCount +
+      chunks.reduce((sum, chunk, idx) => (completedSet.has(idx) ? sum + chunk.length : sum), 0);
 
     try {
       if (!baseSent) {
         setStatus(
           isEdit
-            ? `「${cityName}」の変更情報を保存しています（写真 ${uploadPhotoCount} 枚を準備中）。完了するまでこの画面を閉じないでください。`
-            : `「${cityName}」の記録を保存しています（写真 ${uploadPhotoCount} 枚を準備中）。完了するまでこの画面を閉じないでください。`
+            ? `「${cityName}」の変更情報を保存しています（写真 ${totalPhotos} 枚を準備中）。完了するまでこの画面を閉じないでください。`
+            : `「${cityName}」の記録を保存しています（写真 ${totalPhotos} 枚を準備中）。完了するまでこの画面を閉じないでください。`
         );
 
         await postToGas(
@@ -1234,9 +1235,9 @@ form?.addEventListener('submit', async (e) => {
       for (let i = 0; i < chunks.length; i += 1) {
         if (completedSet.has(i)) continue;
         const chunk = chunks[i];
-        const nextCount = Math.min(sentPhotos + chunk.length, uploadPhotoCount);
+        const nextCount = Math.min(sentPhotos + chunk.length, totalPhotos);
         setStatus(
-          `写真を送信しています（${nextCount}/${uploadPhotoCount} 枚）。\n完了するまでこの画面を閉じないでください。`
+          `写真を送信しています（${nextCount}/${totalPhotos} 枚）。\n完了するまでこの画面を閉じないでください。`
         );
 
         await postToGas(
@@ -1258,7 +1259,7 @@ form?.addEventListener('submit', async (e) => {
             timeoutMs: 45000,
             onRetry: () => {
               setStatus(
-                `写真の通信に時間がかかっているため自動で再送信しています（${nextCount}/${uploadPhotoCount} 枚予定）。この画面を閉じないでください。`
+                `写真の通信に時間がかかっているため自動で再送信しています（${nextCount}/${totalPhotos} 枚予定）。この画面を閉じないでください。`
               );
             }
           }
@@ -1285,7 +1286,7 @@ form?.addEventListener('submit', async (e) => {
         submitBtn.textContent = originalBtnText;
       }
       setStatus(
-        `通信が途切れたため途中で中断されました（${sentPhotos}/${uploadPhotoCount} 枚まで送信済み）。通信が回復したら、もう一度ボタンを押してください。`,
+        `通信が途切れたため途中で中断されました（${sentPhotos}/${totalPhotos} 枚まで送信済み）。通信が回復したら、もう一度ボタンを押してください。`,
         true
       );
       return;
