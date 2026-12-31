@@ -930,9 +930,6 @@ form?.addEventListener('submit', async (e) => {
               setStatus(
                 '通信が不安定なため自動で再送信しています。完了するまでこの画面を閉じないでください。'
               );
-            },
-            onPause: () => {
-              setStatus('画面が裏に回ったため送信を一時停止しています。戻ると自動で再開します。');
             }
           }
         );
@@ -969,11 +966,6 @@ form?.addEventListener('submit', async (e) => {
             onRetry: () => {
               setStatus(
                 `写真の通信に時間がかかっているため自動で再送信しています（${nextCount}/${uploadPhotoCount} 枚予定）。この画面を閉じないでください。`
-              );
-            },
-            onPause: () => {
-              setStatus(
-                `画面が裏に回ったため送信を一時停止しています（${sentPhotos}/${uploadPhotoCount} 枚送信済み）。戻ると自動で再開します。`
               );
             }
           }
