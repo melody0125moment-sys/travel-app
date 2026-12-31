@@ -103,7 +103,20 @@ export function renderCountryPanel({
 
   if (memoEl) { memoEl.textContent = ''; memoEl.style.display = 'none'; }
 
-  const visibleCities = (Array.isArray(countryCities) ? countryCities : []).filter(hasCityVisits);
+  // VISITED PLACES は北から順に並べる（緯度が無い都市は後ろ）
+  const visibleCities = (Array.isArray(countryCities) ? countryCities : [])
+    .filter(hasCityVisits)
+    .slice()
+    .sort((a, b) => {
+      const latA = Number(a?.lat);
+      const latB = Number(b?.lat);
+      const hasA = Number.isFinite(latA) && a?.lat !== '' && a?.lat != null;
+      const hasB = Number.isFinite(latB) && b?.lat !== '' && b?.lat != null;
+      if (hasA && hasB) return latB - latA;
+      if (hasA) return -1;
+      if (hasB) return 1;
+      return 0;
+    });
 
   setVisitedCitiesSectionVisible(visibleCities.length > 0, visibleCities);
   setPhotosSectionVisible(false);

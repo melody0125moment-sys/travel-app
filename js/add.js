@@ -26,6 +26,7 @@ const SPOT_TYPE_LABELS = {
   street_food: '屋台',
   cafe: 'カフェ',
   goods: 'ショッピング',
+  hotel: '宿泊施設',
   other: 'その他'
 };
 
